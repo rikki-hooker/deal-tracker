@@ -27,6 +27,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node v049/test.js
+      - run: node v049/operator-test.js
       - name: Dependency advisory review
         run: npm audit --audit-level=high
       - name: Historical credential pattern scan (counts only)
