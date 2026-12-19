@@ -1,5 +1,7 @@
 -- Apply only to a stopped, drained isolated V0.4.9 database; production requires separate approval.
 BEGIN;
+SET LOCAL lock_timeout='2s';
+SELECT pg_advisory_xact_lock(490049);
 LOCK TABLE public.tracker_release_gate IN ACCESS EXCLUSIVE MODE;
 DO $$ BEGIN IF EXISTS(SELECT 1 FROM public.tracker_release_gate WHERE enabled) THEN RAISE EXCEPTION 'Release must be disabled'; END IF; END $$;
 ALTER TABLE public.tracker_release_gate ADD COLUMN draining boolean NOT NULL DEFAULT true;

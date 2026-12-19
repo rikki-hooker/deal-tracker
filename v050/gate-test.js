@@ -6,7 +6,12 @@ const {guarded}=require('../v049/barrier'),{beginDrain,finishDrain,stopAndDrain}
  const a=login('fixture_approver','fictional-approver'),o=login('fixture_operator','fictional-operator'),gate=login('fixture_gate50','fictional-gate50'),runtime=login('fixture_runtime50','fictional-runtime50'),auth=login('fixture_auth50','fictional-auth50',5);
  try{
   await admin.query("CREATE ROLE fixture_gate50 LOGIN PASSWORD 'fictional-gate50'; CREATE ROLE fixture_runtime50 LOGIN PASSWORD 'fictional-runtime50'; CREATE ROLE fixture_auth50 LOGIN PASSWORD 'fictional-auth50'; GRANT tracker_runtime TO fixture_gate50,fixture_runtime50; GRANT tracker_auth TO fixture_auth50");
-  await admin.query(fs.readFileSync('v050/gate.sql','utf8'));
+  const migration=fs.readFileSync('v050/gate.sql','utf8');
+  await admin.query('UPDATE tracker_release_gate SET enabled=true');
+  const missing=readinessCandidate({origin:'https://fixture.example',rateKey:Buffer.alloc(32),gatePool:gate,authPool:auth,runtimePool:runtime,maxActive:1,enabled:true,verifiedIngress:true,browser:()=>{throw Error('must not run')}});
+  assert.equal((await missing(new Request('https://fixture.example/records',{headers:{host:'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1'}}))).status,503);
+  const migrator=await admin.connect();try{await assert.rejects(migrator.query(migration),/Release must be disabled/);await migrator.query('ROLLBACK')}finally{migrator.release()}
+  await admin.query('UPDATE tracker_release_gate SET enabled=false');await admin.query(migration);
   await assert.rejects(runtime.query('SELECT tracker_begin_drain()'),/permission denied/);await assert.rejects(a.query('SELECT tracker_finish_drain(0)'),/permission denied/);
   await assert.rejects(o.query('SELECT tracker_stop_release()'));
   const initial=await beginDrain(o);assert(await finishDrain(o,initial));
@@ -36,6 +41,6 @@ const {guarded}=require('../v049/barrier'),{beginDrain,finishDrain,stopAndDrain}
   await a.query("SELECT tracker_approve_release('TEST-50E')");await o.query("SELECT tracker_enable_release('TEST-50E')");
   const stream=new ReadableStream({start(){},cancel(){}});assert.equal((await app(new Request(origin+'/records',{method:'POST',headers,body:stream,duplex:'half'}))).status,408);
   assert.equal((await app(req())).status,200);assert.equal((await stopAndDrain(o)).drained,true);assert.equal((await app(req())).status,503);
-  console.log('V0.5.0 durable stop/drain, stale generation, blocked approval, lock timeout, separate bounded pools, admission saturation and stalled body acceptance passed');
+  console.log('V0.5.0 fail-closed migration, durable stop/drain, stale generation, blocked approval, lock timeout, separate bounded pools, admission saturation and stalled body acceptance passed');
  }finally{await Promise.all([admin.end(),a.end(),o.end(),gate.end(),runtime.end(),auth.end()])}
 })().catch(e=>{console.error(e.name+': '+e.message);process.exitCode=1});
