@@ -1,10 +1,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),https=require('node:https');
 const {Pool}=require('pg'),{chromium}=require('playwright'),{browserSession,sweepBrowser}=require('./browser-session'),{candidate}=require('./vercel-adapter'),{stop}=require('./barrier');
+const {readinessCandidate}=require('../v050/candidate');
 const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/authorization'),{credentials}=require('../v047/credentials'),{vault}=require('../v046/vault'),{createStorage}=require('../v043/storage'),{fields}=require('../demo-data.json');
 (async()=>{
  assert.equal(process.env.GITHUB_ACTIONS,'true');const u=new URL(process.env.TEST_DATABASE_URL);assert.equal(u.hostname,'localhost');assert.equal(u.pathname,'/tracker_test');
- const admin=new Pool({connectionString:u.href});const login=(name,password)=>{const x=new URL(u);x.username=name;x.password=password;return new Pool({connectionString:x.href})};
- const a=login('fixture_auth','fictional-auth-only'),r=login('fixture_runtime','fictional-runtime-only');let browser,server;
+ const admin=new Pool({connectionString:u.href});const login=(name,password,max=5)=>{const x=new URL(u);x.username=name;x.password=password;return new Pool({connectionString:x.href,max,connectionTimeoutMillis:1500})};
+ const a=login('fixture_auth','fictional-auth-only'),r=login('fixture_runtime','fictional-runtime-only'),gate=login('fixture_runtime','fictional-runtime-only');let browser,server;
  try{
  for(const p of ['v049/gate.sql','v049/operator.sql','v049/browser.sql'])await admin.query(fs.readFileSync(p,'utf8'));
  await admin.query('UPDATE tracker_release_gate SET enabled=true');await assert.rejects(r.query('SELECT * FROM tracker_browser_handoffs'),/permission denied/);
@@ -14,7 +15,7 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  server=https.createServer({key:fs.readFileSync('/tmp/tracker-test-key.pem'),cert:fs.readFileSync('/tmp/tracker-test-cert.pem')});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='https://127.0.0.1:'+server.address().port;
  const authFactory=stateStore=>authorization({repo,credentials:cred,transport,system:'fictional',systemKey:'fictional',member,secret,clock,clientId:'fictional',clientSecret:'fictional',redirectUri:origin+'/oauth/callback',stateStore});
  const handler=browserSession({origin,pool:a,launchVault,authFactory,storageFactory:auth=>createStorage(r,auth),ids:async()=>[4],repo,fields,clock});
- const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,pool:r,enabled:true};const app=candidate({...options,verifiedIngress:true});
+ const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,enabled:true};const make=process.env.V050_CANDIDATE==='1'?flags=>readinessCandidate({...options,gatePool:gate,authPool:a,runtimePool:r,maxActive:2,...flags}):flags=>candidate({...options,pool:r,...flags});const app=make({verifiedIngress:true});
  server.on('request',async(q,s)=>{try{
  if(q.url==='/'){s.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; connect-src 'self'; frame-ancestors 'none'"});return s.end('<title>Isolated fixture</title>')}
  const chunks=[];for await(const c of q)chunks.push(c);
@@ -45,7 +46,8 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  const final=await start();assert.equal((await page.goto(final)).status(),200);await open();active=false;assert.equal((await request('/records')).status,401);active=true;
  await repo.disconnect({accountId:1,userId:2,personId:3});assert.equal((await request('/records')).status,401);await request('/logout','POST');
  assert.equal(await sweepBrowser(a,now),0);assert((await sweepBrowser(a,now+3600000))>0);await start();await admin.query('UPDATE tracker_release_gate SET enabled=false');assert.equal((await request('/oauth/start','POST',launch())).status,503);
- const ingress={host:new URL(origin).host,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.7'};assert.equal((await candidate(options)(new Request(origin+'/records',{headers:ingress}))).status,503);
+ const ingress={host:new URL(origin).host,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.7'};assert.equal((await make({})(new Request(origin+'/records',{headers:ingress}))).status,503);
  console.log('V0.4.9 Chromium first-party OAuth callback, isolated transport, HttpOnly session, concurrent callback and pending logout cancellation, replay and binding rejection, denied consent, expiry, identity mismatch, records/audit, logout, membership and disconnect, shutdown passed');
- }finally{if(browser)await browser.close();if(server)await new Promise(resolve=>server.close(resolve));await Promise.all([admin.end(),a.end(),r.end()])}
+ }finally{if(browser)await browser.close();if(server)await new Promise(resolve=>server.close(resolve));await Promise.all([admin.end(),a.end(),r.end(),gate.end()])}
 })().catch(e=>{console.error(e.name+': '+e.message);process.exitCode=1});
+

@@ -30,8 +30,8 @@ function browserSession({origin,pool,launchVault,authFactory,storageFactory,ids,
    if(!saved?.claims?._browserLaunch)return denied();
    if(response==='denied'){if(!await states.take(d,b,clock()))return denied();await db.query('DELETE FROM tracker_browser_handoffs WHERE binding=$1',[b]);return reply(303,null,[clearBind()],'/session/denied')}
    const launch=launchVault.open(saved.claims._browserLaunch,'oauth-launch:'+d+':'+b);
-   try{issued=await auth.complete({...launch,binding,state,code,response})}catch{await db.query('DELETE FROM tracker_browser_handoffs WHERE binding=$1',[b]);return reply(303,null,[clearBind()],'/session/denied')}
-   await db.query('UPDATE tracker_browser_handoffs SET session_digest=$2 WHERE binding=$1',[b,hash(issued)]);return reply(303,null,[clearBind(),cookie(SESSION,issued,900)],'/session/ready');
+   try{issued=await auth.complete({...launch,binding,state,code,response},true)}catch{const h=(await db.query('DELETE FROM tracker_browser_handoffs WHERE binding=$1 RETURNING session_digest',[b])).rows[0];if(h?.session_digest)await db.query('DELETE FROM tracker_sessions WHERE digest=$1',[h.session_digest]);return reply(303,null,[clearBind()],'/session/denied')}
+   const published=(await db.query('SELECT session_digest FROM tracker_browser_handoffs WHERE binding=$1',[b])).rows[0];if(published?.session_digest!==hash(issued))throw Error('Unavailable');return reply(303,null,[clearBind(),cookie(SESSION,issued,900)],'/session/ready');
    })}catch(e){if(issued)await auth.revoke(issued);throw e}
   }
   if(!u.search&&method==='GET'&&path==='/session/ready'){if(!await repo.limit('ready:'+trustedRateKey,clock(),60))return reply(429,{error:'Rate limit'});return await auth.authenticate(readCookie(req,SESSION))?reply(200,{authenticated:true}):reply(401,{error:'Denied'})}
@@ -63,3 +63,4 @@ function browserSession({origin,pool,launchVault,authFactory,storageFactory,ids,
 // Retain spent handoffs for the full maximum session lifetime before sweeping.
 async function sweepBrowser(pool,now=Date.now()){if(!Number.isSafeInteger(now))throw Error('Configuration');return (await pool.query('DELETE FROM tracker_browser_handoffs WHERE expires<$1',[now-900000])).rowCount}
 module.exports={browserSession,sweepBrowser};
+
