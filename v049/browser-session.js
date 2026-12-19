@@ -34,7 +34,7 @@ function browserSession({origin,pool,launchVault,authFactory,storageFactory,ids,
    await db.query('UPDATE tracker_browser_handoffs SET session_digest=$2 WHERE binding=$1',[b,hash(issued)]);return reply(303,null,[clearBind(),cookie(SESSION,issued,900)],'/session/ready');
    })}catch(e){if(issued)await auth.revoke(issued);throw e}
   }
-  if(!u.search&&method==='GET'&&path==='/session/ready')return await auth.authenticate(readCookie(req,SESSION))?reply(200,{authenticated:true}):reply(401,{error:'Denied'});
+  if(!u.search&&method==='GET'&&path==='/session/ready'){if(!await repo.limit('ready:'+trustedRateKey,clock(),60))return reply(429,{error:'Rate limit'});return await auth.authenticate(readCookie(req,SESSION))?reply(200,{authenticated:true}):reply(401,{error:'Denied'})}
   if(!u.search&&method==='GET'&&path==='/session/denied')return denied();
   if(u.search||req.headers.get('sec-fetch-site')!=='same-origin'&&req.headers.get('sec-fetch-site')!=='none')return denied();
   if(!['GET','POST','PATCH'].includes(method))return reply(405,{error:'Method not allowed'});
@@ -60,4 +60,6 @@ function browserSession({origin,pool,launchVault,authFactory,storageFactory,ids,
   return reply(result.status,result.data);
  }catch(e){return e.message==='Denied'?denied():reply(503,{error:'Unavailable'})}};
 }
-module.exports={browserSession};
+// Retain spent handoffs for the full maximum session lifetime before sweeping.
+async function sweepBrowser(pool,now=Date.now()){if(!Number.isSafeInteger(now))throw Error('Configuration');return (await pool.query('DELETE FROM tracker_browser_handoffs WHERE expires<$1',[now-900000])).rowCount}
+module.exports={browserSession,sweepBrowser};
