@@ -1,0 +1,45 @@
+# REVIEW TEMPLATE ONLY. Not a root render.yaml, not linked to any provider.
+# Do not import or create any resource without explicit approval.
+services:
+  - type: web
+    name: team-elysse-staging-dark
+    runtime: node
+    plan: 0.5c-512mb
+    region: oregon
+    numInstances: 1
+    branch: v0.5.3-approval
+    autoDeployTrigger: "off"
+    # Set domains and renderSubdomainPolicy: disabled only with approved custom domain.
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: node v053/dark-entry.js
+    healthCheckPath: /healthz
+    maxShutdownDelaySeconds: 60
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TRACKER_STAGE
+        value: staging
+      - key: TRACKER_MODE
+        value: dark
+      - key: TRACKER_LIVE_OAUTH
+        value: "false"
+      - key: TRACKER_INGRESS_APPROVED
+        value: "false"
+      - key: TRACKER_ORIGIN
+        sync: false
+      - key: TRACKER_MAX_ACTIVE
+        value: "2"
+      - key: TRACKER_DB_CONNECTION_BUDGET
+        value: "40"
+      - key: TRACKER_DB_DIRECT
+        sync: false
+      - key: TRACKER_DB_CA_PEM
+        sync: false
+      - key: TRACKER_DB_GATE_URL
+        sync: false
+      - key: TRACKER_DB_AUTH_URL
+        sync: false
+      - key: TRACKER_DB_RUNTIME_URL
+        sync: false
+# Database deliberately omitted: separately approved managed PostgreSQL provisioning,
+# role setup, TLS verification, backups and connection budget are prerequisites.
