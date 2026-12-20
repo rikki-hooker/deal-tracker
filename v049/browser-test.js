@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),https=require('node:https');
 const {Pool}=require('pg'),{chromium}=require('playwright'),{browserSession,sweepBrowser}=require('./browser-session'),{candidate}=require('./vercel-adapter'),{stop}=require('./barrier');
-const {readinessCandidate}=require('../v050/candidate');
+const {readinessCandidate}=require('../v050/candidate'),{renderAdapter}=require('../v051/render-adapter');
 const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/authorization'),{credentials}=require('../v047/credentials'),{vault}=require('../v046/vault'),{createStorage}=require('../v043/storage'),{fields}=require('../demo-data.json');
 (async()=>{
  assert.equal(process.env.GITHUB_ACTIONS,'true');const u=new URL(process.env.TEST_DATABASE_URL);assert.equal(u.hostname,'localhost');assert.equal(u.pathname,'/tracker_test');
@@ -15,10 +15,10 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  server=https.createServer({key:fs.readFileSync('/tmp/tracker-test-key.pem'),cert:fs.readFileSync('/tmp/tracker-test-cert.pem')});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='https://127.0.0.1:'+server.address().port;
  const authFactory=stateStore=>authorization({repo,credentials:cred,transport,system:'fictional',systemKey:'fictional',member,secret,clock,clientId:'fictional',clientSecret:'fictional',redirectUri:origin+'/oauth/callback',stateStore});
  const handler=browserSession({origin,pool:a,launchVault,authFactory,storageFactory:auth=>createStorage(r,auth),ids:async()=>[4],repo,fields,clock});
- const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,enabled:true};const make=process.env.V050_CANDIDATE==='1'?flags=>readinessCandidate({...options,gatePool:gate,authPool:a,runtimePool:r,maxActive:2,...flags}):flags=>candidate({...options,pool:r,...flags});const app=make({verifiedIngress:true});
+ const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,enabled:true};const make=process.env.V050_CANDIDATE==='1'?flags=>readinessCandidate({...options,gatePool:gate,authPool:a,runtimePool:r,maxActive:2,...flags}):flags=>candidate({...options,pool:r,...flags});const app=make({verifiedIngress:true});const render=process.env.V051_RENDER==='1'?renderAdapter({origin,dispatch:app,maxActive:2,verify:q=>q.socket.remoteAddress==='127.0.0.1'?'192.0.2.7':null}):null;
  server.on('request',async(q,s)=>{try{
  if(q.url==='/'){s.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; connect-src 'self'; frame-ancestors 'none'"});return s.end('<title>Isolated fixture</title>')}
- const chunks=[];for await(const c of q)chunks.push(c);
+ if(render)return render.handle(q,s);const chunks=[];for await(const c of q)chunks.push(c);
  const headers={...q.headers,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.7'};
  const response=await app(new Request(origin+q.url,{method:q.method,headers,body:q.method==='GET'?undefined:Buffer.concat(chunks)}));for(const [k,v] of response.headers)if(k!=='set-cookie')s.setHeader(k,v);const cookies=response.headers.getSetCookie();if(cookies.length)s.setHeader('Set-Cookie',cookies);s.writeHead(response.status);s.end(Buffer.from(await response.arrayBuffer()));
  }catch{s.writeHead(500);s.end()}});
@@ -47,7 +47,8 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  await repo.disconnect({accountId:1,userId:2,personId:3});assert.equal((await request('/records')).status,401);await request('/logout','POST');
  assert.equal(await sweepBrowser(a,now),0);assert((await sweepBrowser(a,now+3600000))>0);await start();await admin.query('UPDATE tracker_release_gate SET enabled=false');assert.equal((await request('/oauth/start','POST',launch())).status,503);
  const ingress={host:new URL(origin).host,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.7'};assert.equal((await make({})(new Request(origin+'/records',{headers:ingress}))).status,503);
- console.log('V0.4.9 Chromium first-party OAuth callback, isolated transport, HttpOnly session, concurrent callback and pending logout cancellation, replay and binding rejection, denied consent, expiry, identity mismatch, records/audit, logout, membership and disconnect, shutdown passed');
+ if(render)console.log('V0.5.1 Render-style Node HTTP adapter Chromium integration (isolated TLS fixture) passed');console.log('V0.4.9 Chromium first-party OAuth callback, isolated transport, HttpOnly session, concurrent callback and pending logout cancellation, replay and binding rejection, denied consent, expiry, identity mismatch, records/audit, logout, membership and disconnect, shutdown passed');
  }finally{if(browser)await browser.close();if(server)await new Promise(resolve=>server.close(resolve));await Promise.all([admin.end(),a.end(),r.end(),gate.end()])}
 })().catch(e=>{console.error(e.name+': '+e.message);process.exitCode=1});
+
 
