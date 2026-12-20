@@ -1,0 +1,148 @@
+name: V0.5.2 isolated staging security
+on:
+  push:
+    branches: [v0.5.2-staging-security]
+permissions:
+  contents: read
+env:
+  TEST_POSTGRES_IMAGE: postgres:16@sha256:3957980a6b96dafeab963829ce54801e9c094f0c1cf54272c070af2939212c35
+jobs:
+  security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:3957980a6b96dafeab963829ce54801e9c094f0c1cf54272c070af2939212c35
+        env:
+          POSTGRES_PASSWORD: fictional-test-only
+          POSTGRES_DB: tracker_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:fictional-test-only@localhost:5432/tracker_test
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node v049/test.js
+      - run: node v049/operator-test.js
+      - run: node v050/gate-test.js
+      - name: Staging configuration, proxy and operations tests
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/tracker-test-key.pem -out /tmp/tracker-test-cert.pem -days 1 -subj /CN=fictional
+          node v051/test.js
+      - name: Dependency advisory review
+        run: npm audit --audit-level=high
+      - name: Historical credential pattern scan (counts only)
+        run: |
+          python3 v049/scan.py
+          python3 v050/scan-test.py
+          python3 v050/scan.py
+
+  full-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16@sha256:3957980a6b96dafeab963829ce54801e9c094f0c1cf54272c070af2939212c35
+        env:
+          POSTGRES_PASSWORD: fictional-test-only
+          POSTGRES_DB: tracker_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:fictional-test-only@localhost:5432/tracker_test
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: node v043/postgres-test.js
+      - run: node v043/restore-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+      - run: node v044/integration-test.js
+      - run: npm ls pg playwright
+      - name: Disable unrelated Microsoft apt feed on ephemeral runner
+        run: |
+          for source in /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -q 'packages.microsoft.com/ubuntu/24.04/prod' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
+      - run: npx playwright install --with-deps chromium
+      - run: node v044/browser-test.js
+
+      - run: node v045/test.js
+
+      - run: node v045/state-test.js
+      - run: node v045/iframe-test.js
+
+      - run: node v046/test.js
+
+      - run: node v046/expanded-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+      - run: node v046/browser-test.js
+
+      - run: node v047/test.js
+
+      - run: node v047/atomic-test.js
+
+      - run: node v047/browser-test.js
+      - run: node v047/recovery-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+      - name: V0.4.8 isolated TLS acceptance
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/tracker-test-key.pem -out /tmp/tracker-test-cert.pem -days 1 -subj /CN=fictional
+          node v048/test.js
+
+      - run: node v048/restore-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+      - name: First-party OAuth browser acceptance
+        run: node v049/browser-test.js
+        env:
+          V050_CANDIDATE: '1'
+          V051_RENDER: '1'
+      - name: Independent V0.4.9 recovery
+        run: node v049/restore-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+
+      - run: node v050/atomic-test.js
+      - name: Independent V0.5.0 recovery
+        run: node v050/restore-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+
+      - name: V0.5.1 independent recovery procedure
+        run: node v051/recovery-test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+
+      - name: V0.5.2 bounded dark endpoint failure acceptance
+        run: node v052/dark-test.js
+      - name: V0.5.2 isolated PostgreSQL TLS and privilege drift
+        run: bash v052/tls-fixture.sh
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
