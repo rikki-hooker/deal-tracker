@@ -1,0 +1,11 @@
+# V0.5.3 staging security delta
+
+The isolated dark endpoint uses the V0.5.2 TLS and role contract, plus checks for TLS 1.2/1.3, exact known public relation inventory, no application account table/routine ownership, full known column SELECT/INSERT/UPDATE/REFERENCES privilege matrix, forced RLS for transaction records/access/audit, expected policy names/operations/roles, exact public routine names and denied execution, restricted SECURITY DEFINER search paths and expected enabled audit trigger. Any mismatch returns unhealthy. No browser route, live auth, provider integration or ability to deploy is added. The provider blueprint remains a non-root review template, auto-deploy off.
+
+PostgreSQL official documentation for row security and column privileges: https://www.postgresql.org/docs/16/ddl-rowsecurity.html and https://www.postgresql.org/docs/16/functions-info.html (reviewed 2026-12-20).
+
+Limits: catalog checks are point-in-time and do not authenticate full RLS expression, procedure/trigger body, function signature, constraint, migration identity, all non-public schemas, extensions, backup integrity or future drift. A managed provider may introduce extra public objects; treat mismatches as hold and review rather than relax controls. Independent full schema diff, ACL review, correct owner and non-owner roles, actual provider TLS/ingress and behavior remain mandatory. Tests run against a separate fictional clone in GitHub Actions, not hosted infrastructure. The bounded shutdown test simulates a stalled readiness request; actual fleet drain and signal ordering remain provider tests. No monitoring service or real alert destination has been configured.
+
+The offline Ed25519 packet verifier validates explicit trusted policy, independent IDs and distinct key fingerprints, signature integrity, fixed staging-only scope, commit, config and evidence digest, cost ceiling and time window. It neither creates approvals nor activates gates. No real reviewers or policy keys configured. Its CLI is read-only and outputs a generic hold/verified status; never store real approvals in repository.
+
+See APPROVAL-PROCEDURE.md, V0.5.2 REVIEW.md/PILOT-CHECKLIST.md and V0.5.1 HOSTING/STAGING/OPERATIONS documents. All outstanding human/owner/hosted requirements remain gating items.
