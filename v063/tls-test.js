@@ -56,6 +56,11 @@ const {renderConfig}=require('../v051/render-config'),{roleProbe,probe}=require(
  assert(!JSON.stringify(events).includes('fictional'));assert.deepEqual(await local.stop(),{forced:false});local=null;
  console.log('V0.6.1 loopback-only local dark server with real TLS, independent restricted roles, forbidden public/production configuration, route denial, drift and shutdown passed');
  await require('../v062/browser-test').runStandalone(localEnv,admin);
+ // The prior regression template contains unrelated fictional test accounts.
+ // Clean only the ephemeral CI clone (never the original test DB or a user's database).
+ assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'tracker_staging');
+ assert.equal(process.env.TEST_DATABASE_URL,'postgresql://postgres:fictional-test-only@localhost:5432/tracker_test');
+ await admin.query('BEGIN; DELETE FROM transaction_audit WHERE account_id<>621; DELETE FROM transaction_access WHERE account_id<>621; DELETE FROM transaction_records WHERE account_id<>621; COMMIT;');
  await admin.query(fs.readFileSync('v063/lifecycle.sql','utf8'));
  await require('./browser-test').runLifecycle(localEnv,admin);
  }finally{if(local)await local.stop();if(app)await app.stop();await Promise.all(Object.values(pools).map(p=>p.end()));await admin.end()}
