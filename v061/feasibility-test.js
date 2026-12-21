@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),{estimate}=require('./feasibility');
+const base={days:31,webHoursPerDay:8,otherWebHours:0,webEgressGB:1,buildMinutes:100,dbHoursPerDay:8,averageCU:.25,dbStorageGB:.2,dbEgressGB:1};
+assert.equal(estimate(base).usage.neonCUHours,62);assert.equal(estimate(base).disposition,'within-modelled-quotas');
+assert.equal(estimate({...base,dbHoursPerDay:24}).usage.neonCUHours,186);assert.deepEqual(estimate({...base,dbHoursPerDay:24}).exhausted,['neonCUHours']);
+assert.equal(estimate({...base,dbHoursPerDay:12}).disposition,'review-near-limit');
+assert.equal(estimate({...base,averageCU:.5}).disposition,'hold-quota');
+assert.equal(estimate({...base,webHoursPerDay:24,otherWebHours:6}).disposition,'hold-quota');
+assert.equal(estimate({...base,dbStorageGB:1}).disposition,'hold-quota');
+assert.equal(estimate({...base,webEgressGB:5,buildMinutes:500,dbEgressGB:5}).exhausted.length,3);
+assert.equal(estimate(base).productionAuthorized,false);for(const i of [{...base,days:32},{...base,dbHoursPerDay:25},{...base,averageCU:NaN},{...base,extra:1},{...base,buildMinutes:-1}])assert.throws(()=>estimate(i),/Invalid/);
+console.log('V0.6.1 free-tier planning model: active time, health-induced always-on compute, shared quotas, storage/egress/build exhaustion and hold thresholds passed');
