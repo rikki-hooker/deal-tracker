@@ -1,0 +1,52 @@
+// Standalone fictional sandbox only. No network listener except loopback, no FUB/OAuth.
+const http=require('node:http'),crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path'),{Pool}=require('pg'),{localConfig}=require('../v061/local-config'),{probe}=require('../v053/privileges'),{createStorage}=require('../v043/storage'),{fields}=require('../demo-data.json'),{progress}=require('../engine'),{ids,claims}=require('./seed');
+const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
+const paths={'/':['v062/interface.html','text/html; charset=utf-8'],'/interface.js':['v062/interface.js','application/javascript'],'/interface.css':['v045/interface.css','text/css'],'/engine.js':['engine.js','application/javascript']};
+async function startStandalone(env=process.env){
+ if(env.TRACKER_MODE!=='standalone-fictional'||!(/^[a-f0-9]{64}$/.test(env.TRACKER_LOCAL_ACCESS_KEY||'')))throw Error('Invalid standalone configuration');
+ const config=localConfig({...env,TRACKER_MODE:'dark'}),secret=sha(env.TRACKER_LOCAL_ACCESS_KEY);
+ const pools=Object.fromEntries(Object.entries(config.pools).map(([k,v])=>[k,new Pool(v)]));for(const p of Object.values(pools))p.on('error',()=>{});
+ let stopping=false,active=0,attempts=0,until=0;const sessions=new Map();
+ const token=q=>{const m=(q.headers.cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith('tracker_local='));return m.length===1&&/^tracker_local=[a-f0-9]{64}$/.test(m[0])?sha(m[0].slice(14)):null};
+ const authenticate=async t=>{const expires=sessions.get(t);if(!expires||expires<=Date.now()){sessions.delete(t);return null}return claims};
+ const storage=createStorage(pools.runtime,authenticate);
+ const cookie=(v,max)=>'tracker_local='+v+'; HttpOnly; SameSite=Strict; Path=/; Max-Age='+max;
+ const server=http.createServer({requestTimeout:5000,headersTimeout:3000,maxHeaderSize:8192},async(q,s)=>{
+  let admitted=false;
+  const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'Connection':'close'};
+  const send=(status,data,extra={})=>{if(s.destroyed||s.headersSent)return;s.writeHead(status,{...headers,'Content-Type':'application/json',...extra});s.end(JSON.stringify(data))};
+  try{
+   if(stopping)return send(503,{error:'Unavailable'});
+   const hostCount=q.rawHeaders.filter((h,i)=>i%2===0&&h.toLowerCase()==='host').length;
+   if(q.socket.remoteAddress!=='127.0.0.1'||hostCount!==1||q.headers.host!==new URL(config.origin).host||Object.keys(q.headers).some(k=>k==='forwarded'||k.startsWith('x-forwarded-')||k.startsWith('x-vercel-'))||(q.headers.origin&&q.headers.origin!==config.origin)||['cross-site','same-site'].includes(q.headers['sec-fetch-site']))return send(403,{error:'Denied'});
+   if(q.method==='GET'&&(q.headers['transfer-encoding']||Number(q.headers['content-length']||0)!==0))return send(400,{error:'Invalid request'});
+   if(q.method==='GET'&&Object.hasOwn(paths,q.url)){const [file,type]=paths[q.url];s.writeHead(200,{...headers,'Content-Type':type});return s.end(fs.readFileSync(path.join(__dirname,'..',file)))}
+   if(active>=3)return send(503,{error:'Unavailable'});active++;admitted=true;
+   if(q.method!=='GET'&&(q.headers.origin!==config.origin||q.headers['content-type']!=='application/json'||q.headers['x-tracker-request']!=='1'))return send(403,{error:'Denied'});
+   const body=async()=>{let chunks=[],n=0;for await(const c of q){n+=c.length;if(n>16384){q.destroy();throw Error('Invalid edit')}chunks.push(c)}try{return JSON.parse(Buffer.concat(chunks).toString())}catch{throw Error('Invalid edit')}};
+   const t=token(q);
+   if(q.method==='POST'&&q.url==='/logout'){sessions.delete(t);return send(200,{ok:true},{'Set-Cookie':cookie('',0)})}
+   if(q.method==='POST'&&q.url==='/login'){
+    const now=Date.now();if(now>=until){attempts=0;until=now+60000}if(++attempts>8)return send(429,{error:'Too many attempts'});
+    const b=await body();if(typeof b?.key!=='string'||b.key.length!==64||!crypto.timingSafeEqual(Buffer.from(sha(b.key)),Buffer.from(secret)))return send(403,{error:'Denied'});
+    if(!await probe(pools))return send(503,{error:'Unavailable'});
+    sessions.delete(t);for(const [k,v] of sessions)if(v<=now)sessions.delete(k);if(sessions.size>=8)return send(503,{error:'Unavailable'});
+    const raw=crypto.randomBytes(32).toString('hex');sessions.set(sha(raw),now+1800000);return send(200,{ok:true},{'Set-Cookie':cookie(raw,1800)})
+   }
+   if(!await authenticate(t))return send(401,{error:'Authentication required'});
+   if(!await probe(pools))return send(503,{error:'Unavailable'});
+   if(q.method==='GET'&&q.url==='/records'){const records=[];for(const id of ids){const r=await storage.read(t,id);records.push({id,...r,progress:progress(fields,r.values)})}return send(200,{fields,records})}
+   const m=q.url.match(/^\/records\/(624|625)(\/history)?$/);if(!m)return send(404,{error:'Not found'});const id=Number(m[1]);
+   if(q.method==='GET'&&m[2])return send(200,{history:await storage.history(t,id)});
+   if(q.method==='GET'&&!m[2])return send(200,await storage.read(t,id));
+   if(q.method==='PATCH'&&!m[2]){const b=await body();if(b.fieldId==='f03'&&!['Active','Pending','Closed'].includes(b.value)||b.fieldId==='f04'&&!['Buyer','Seller'].includes(b.value))throw Error('Invalid edit');return send(200,await storage.save(t,id,b.revision,b.fieldId,b.value))}
+   return send(405,{error:'Method not allowed'})
+  }catch(e){const codes={'Denied':403,'Conflict':409,'Invalid edit':400};return send(codes[e.message]||503,{error:codes[e.message]?e.message:'Unavailable'})}finally{if(admitted)active--}
+ });
+ server.maxConnections=16;server.setTimeout(6000,s=>s.destroy());
+ try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(config.port,'127.0.0.1',()=>{server.removeListener('error',reject);resolve()})})}catch{await Promise.all(Object.values(pools).map(p=>p.end()));throw Error('Local startup failed')}
+ let closing;function stop(){return closing??=(async()=>{stopping=true;sessions.clear();await new Promise(r=>{const timer=setTimeout(()=>server.closeAllConnections(),7000);server.close(()=>{clearTimeout(timer);r()});server.closeIdleConnections()});await Promise.all(Object.values(pools).map(p=>p.end()))})()}
+ return {server,origin:config.origin,stop};
+}
+if(require.main===module)startStandalone().then(a=>{for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>{const timer=setTimeout(()=>process.exit(1),15000);a.stop().then(()=>clearTimeout(timer),()=>{clearTimeout(timer);process.exitCode=1})})},()=>{process.stderr.write('Local startup failed\n');process.exitCode=1});
+module.exports={startStandalone};
