@@ -1,0 +1,7 @@
+# V0.6.5 preparation status (2026-12-21)
+
+Documentation and read-only inventory preparation complete. Actual Mac compatibility and local pilot verification remain HOLD, not passed. V0.6.4 validated code and CI remain unchanged; run 50867799168 completed successfully. No new runtime code or workflow change. Read-only mac-check.sh syntax checked with bash -n; executing it on the isolated non-Mac Linux environment correctly returned NOT_MAC and status 2. macOS command behavior and actual installed prerequisites have not been verified on the user's Mac; do not infer from browser UA. Results requested from user.
+
+No device installation, application launch, software purchase, infrastructure provisioning, deployment, live OAuth, Follow Up Boss or original Google Sheet activity performed. No additional service expense. See MAC-PILOT.md and SECURITY-APPROVAL.md. Independent human security review and explicit user/owner approvals still outstanding. Do not mark actual Mac installation or pilot accepted until verified evidence exists.
+
+Expected unchanged refs (verify before publication): main 9cb83457e830b8d8b5b16d6c0b2ce4cfecc0aabf; v0.6.4-local-installation 27862d81a3d7e951da5b6c9255dd63cd367d570c; rollback-v0.6.4 57cc2f889e9c80c23597cebc82a606e54006cc66; rollback-v0.6.3 a2a96cb7c38c84ae6df755fb1b4f3b3c2d5eaee0. V0.6.5 preparation branch is separate. No new release rollback assertion: runtime rollback remains V0.6.4 exact accepted commit.
