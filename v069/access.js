@@ -7,7 +7,7 @@ function replacePrivate(file,bytes,max=8192){
  const root=path.dirname(file);
  if(present(file))privateFile(file,max);
  const tmp=path.join(root,'.publish-'+crypto.randomBytes(12).toString('hex'));
- try{writeNew(tmp,bytes);fs.renameSync(tmp,file);syncDir(root)}finally{if(present(tmp))fs.unlinkSync(tmp)}
+ let created=false;try{writeNew(tmp,bytes);created=true;fs.renameSync(tmp,file);syncDir(root)}finally{if(created&&present(tmp))fs.unlinkSync(tmp)}
 }
 function rotate(rootArg,recover=false){
  prerequisites();const first=load(rootArg,{allowAccessRecovery:true});const release=acquire(first.root);
