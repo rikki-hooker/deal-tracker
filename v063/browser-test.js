@@ -23,9 +23,9 @@ async function runLifecycle(localEnv,admin){
  await page.getByLabel('Search property or client').clear();
  await page.getByLabel('Sort by').selectOption('closing');
  await page.getByLabel('Sort by').selectOption('default');
- await page.getByLabel('Representation',{exact:true}).selectOption('Seller');
+ await page.locator('#side-filter').selectOption('Seller');
  assert.equal(await page.locator('#list .deal-meta').filter({hasText:'Buyer'}).count(),0);
- await page.getByLabel('Representation',{exact:true}).selectOption('');
+ await page.locator('#side-filter').selectOption('');
  assert.equal((await api('/records','POST',{address:'real address',client:'TEST Person',side:'Buyer',fictional:true})).status,400);
  await page.getByRole('button',{name:'New fictional deal'}).click();await page.getByLabel('Fictional property (start with TEST)').fill('TEST 300 Example Street');await page.getByLabel('Fictional client (start with TEST)').fill('TEST Fictional Client');await page.getByLabel('Fictional data only').check();await page.getByRole('button',{name:'Create deal',exact:true}).click();await page.getByText('Fictional deal created',{exact:true}).waitFor();
  let r=(await api('/records')).data.records.find(x=>x.id===630);assert.equal(r.values.length,64);assert.equal(r.values[0],'TEST 300 Example Street');assert.equal(r.serial,1);
