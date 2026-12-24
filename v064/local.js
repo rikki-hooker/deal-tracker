@@ -1,6 +1,7 @@
 // Dedicated fictional clusters only. Never install packages, use global services, or run as root.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{execFileSync,spawnSync}=require('node:child_process'),{Pool}=require('pg');
 const {writeNew,privateFile}=require('../v063/backup'),{seedFictional}=require('../v062/seed'),{localConfig}=require('../v061/local-config'),{probe}=require('../v063/privileges'),{startStandalone}=require('../v063/server');
+const {acquire,present,markerPath}=require('../v069/guard');
 let stage='command validation';
 const repo=path.resolve(__dirname,'..'),roles=['gate','auth','runtime'],owner='tracker_local_owner',backup='tracker_backup_admin';
 const migrations=['v04/schema.sql','v042/policies.sql','v043/security.sql','v045/distributed.sql','v045/oauth-state.sql','v046/migration.sql','v047/atomic.sql','v048/reenable.sql','v049/gate.sql','v049/operator.sql','v049/browser.sql','v050/gate.sql'];
@@ -15,8 +16,9 @@ const file=(r,n)=>path.join(r,n),port=v=>{const n=Number(v);if(!/^\d{4,5}$/.test
 function systemId(root){const s=run('pg_controldata',['-D',file(root,'data')]).toString().match(/^Database system identifier:\s*(\d+)$/m);if(!s)throw Error('Unknown cluster');return s[1]}
 const configFiles=['postgresql.conf','pg_hba.conf','pg_ident.conf','postgresql.auto.conf'];
 function fingerprints(root){return Object.fromEntries(configFiles.map(n=>[n,hash(privateFile(file(root,'data/'+n),1024*1024))]))}
-function load(rootArg){const root=rootPath(rootArg);privateDir(root);privateDir(file(root,'data'));const m=JSON.parse(privateFile(file(root,'manifest.json'),8192)),s=JSON.parse(privateFile(file(root,'secrets.json'),8192));
+function load(rootArg,{allowAccessRecovery=false}={}){const root=rootPath(rootArg);privateDir(root);privateDir(file(root,'data'));const m=JSON.parse(privateFile(file(root,'manifest.json'),8192)),s=JSON.parse(privateFile(file(root,'secrets.json'),8192));
  if(m.version!==64||m.root!==root||!['source','restore'].includes(m.mode)||m.id!==systemId(root)||JSON.stringify(m.fingerprints)!==JSON.stringify(fingerprints(root))||port(m.dbPort)===port(m.appPort)||!Object.values(s).every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||Object.keys(s).sort().join(',')!=='access,auth,backup,gate,owner,runtime')throw Error('Cluster identity/configuration mismatch');
+ if(!allowAccessRecovery&&(present(markerPath(root))||privateFile(file(root,'access-key.txt'),65).toString()!==s.access+'\n'))throw Error('Access publication incomplete; explicit recovery required');
  return {root,m,s}}
 function ctl(root,cmd){return run('pg_ctl',['-D',file(root,'data'),...(cmd==='start'?['-l',file(root,'postgres.log'),'-w','-t','20','start']:['-w','-t','20','-m','fast','stop'])])}
 function stopped(root){const x=spawnSync('pg_ctl',['-D',file(root,'data'),'status'],{env:cleanEnv(),stdio:'ignore',timeout:5000});return x.status===3}
@@ -40,7 +42,7 @@ async function init(rootArg,dbPort,appPort,mode){prerequisites();const root=root
  writeNew(file(root,'backup.pgpass'),Buffer.from('127.0.0.1:'+dbPort+':*:'+backup+':'+s.backup+'\n'));writeNew(file(root,'manifest.json'),Buffer.from(JSON.stringify(m)));console.log('Dedicated fictional '+mode+' cluster prepared and stopped.');
  }finally{if(p)await p.end().catch(()=>{});if(started)try{ctl(root,'stop')}catch{}}
 }
-async function withCluster(rootArg,mode,fn){prerequisites();const {root,m,s}=load(rootArg);if(m.mode!==mode||!stopped(root))throw Error('Wrong mode or cluster already running');let started=false,p;try{ctl(root,'start');started=true;p=pool(root,m,s);await identity(p,root,m);await p.end();p=null;return await fn(root,m,s)}finally{if(p)await p.end().catch(()=>{});if(started)ctl(root,'stop')}}
+async function withCluster(rootArg,mode,fn){prerequisites();const checked=load(rootArg);const release=acquire(checked.root);let started=false,p;try{const {root,m,s}=load(rootArg);if(m.id!==checked.m.id||m.mode!==mode||!stopped(root))throw Error('Wrong mode or cluster already running');ctl(root,'start');started=true;p=pool(root,m,s);await identity(p,root,m);await p.end();p=null;return await fn(root,m,s)}finally{try{if(p)await p.end().catch(()=>{});if(started)ctl(checked.root,'stop')}finally{if(!started||stopped(checked.root))release()}}}
 function backupEnv(root,m){return {...cleanEnv(),TRACKER_BACKUP_CONFIRM:'isolated-fictional-cluster',TRACKER_LOCAL_DB_PORT:String(m.dbPort),TRACKER_BACKUP_USER:backup,TRACKER_BACKUP_CA_FILE:file(root,'server.crt'),TRACKER_BACKUP_PASSFILE:file(root,'backup.pgpass')}}
 async function cli(command,rootArg,archive,key){return withCluster(rootArg,command==='backup'?'source':'restore',async(root,m,s)=>{
  if(command==='backup')await checkApp(root,m,s);
@@ -54,4 +56,4 @@ async function main(){const [cmd,...a]=process.argv.slice(2);if(cmd==='doctor'&&
  else if(['backup','restore'].includes(cmd)&&a.length===3)await cli(cmd,...a);
  else throw Error('Invalid command')}
 if(require.main===module)main().catch(e=>{console.error('Setup stage: '+stage+'; code: '+(/^[A-Z0-9_]{1,60}$/.test(e.code||'')?e.code:(e.name==='TypeError'?'TYPE_ERROR':'none'))+(e.safeTool?' ; native tool: '+e.safeTool+' status '+e.safeStatus:''));console.error('Operation refused or failed. No automatic deletion or retry. Keep any partial cluster disconnected and review prerequisites/identity.');process.exitCode=1});
-module.exports={init,withCluster,pool,appEnv,checkApp,load,cli,launch,prerequisites};
+module.exports={init,withCluster,pool,appEnv,checkApp,load,cli,launch,prerequisites,stopped};
