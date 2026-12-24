@@ -20,6 +20,7 @@ async function snapshot(root,mode){return withCluster(root,mode,async(r,m,s)=>{c
   const initial=load(src);const old=initial.s.access;
   await launch(manage,['start',src],'RUNNING — Open');assert.match(act('status'),/RUNNING/);
   assert.equal(fs.statSync(path.join(src,'manager.sock')).mode&0o777,0o600);
+  const malformed=await new Promise((resolve,reject)=>{const c=net.createConnection(path.join(src,'manager.sock'));let out='';c.on('connect',()=>c.write('stop extra\n'));c.on('data',b=>out+=b.toString());c.on('error',reject);c.on('end',()=>resolve(out))});assert.equal(malformed,'Invalid command\n');assert.match(act('status'),/RUNNING/);
   act('start',[],false);act('rotate-key',['--confirm-revoke-current-key'],false);act('backup',[archives,keyfile],false);
   const cookie=await login(old);assert.ok(cookie);
   const create=await request('/records','POST',{address:'TEST 609 Example Street',client:'TEST Example',side:'Buyer',fictional:true},cookie);assert.equal(create.status,201);
