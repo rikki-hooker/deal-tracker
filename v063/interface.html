@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/interface.css">
 </head>
 <body>
-<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.6.8 · Local fictional sandbox — no real customer data</div></div><button id="logout" hidden>Sign out</button></div></header>
+<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.6.9 · Local fictional sandbox — no real customer data</div></div><button id="logout" hidden>Sign out</button></div></header>
 <main>
 <section id="login-panel" class="panel login-panel">
 <h2>Sign in locally</h2>
@@ -32,7 +32,7 @@
 <section id="deadline-summary" class="deadline-summary" aria-label="Open deadline summary" aria-live="polite"></section>
 <section id="create" class="panel" hidden><h2>New fictional deal</h2><label>Fictional property (start with TEST)<input id="new-address" maxlength="105"></label><label>Fictional client (start with TEST)<input id="new-client" maxlength="105"></label><label>Representation<select id="new-side"><option>Buyer</option><option>Seller</option></select></label><label>Fictional data only<input id="fictional-confirm" type="checkbox"></label><div class="actions"><button id="create-deal" class="primary">Create deal</button><button id="cancel-deal">Cancel</button></div></section>
 <div class="dashboard"><section aria-label="Deal list"><div id="count" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="Transaction checklist"></section></div>
-<aside class="backup-note">Backup reminder: stop the local application and run the reviewed encrypted backup procedure after important changes. Keep the key private and separate from the backup.</aside>
+<aside class="backup-note">Local management: use the Deal Tracker management menu to check status, stop gracefully, copy your sign-in key or create a verified encrypted backup. Keep backup keys private and separate; stop the application before backup.</aside>
 </section>
 </main>
 <script src="/engine.js"></script><script src="/workflow.js"></script>
