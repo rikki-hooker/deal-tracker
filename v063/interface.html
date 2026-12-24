@@ -1,1 +1,37 @@
-<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Team Elysse Transaction Manager</title><link rel="stylesheet" href="/interface.css"><header><b>TEAM ELYSSE</b><h1>Transaction Manager</h1><div>V0.6.3 · Local fictional sandbox — no real customer data</div></header><main><nav><button id="active">Active Deals</button><button id="closed">Closed Deals</button><input id="search" placeholder="Search property or client"><label>Local access key<input id="access-key" type="password" autocomplete="off"></label><button id="login">Sign in locally</button><label>Show all 64 fields<input id="show-all" type="checkbox"></label><button id="logout">Sign out</button><label>Show archived deals<input id="show-archived" type="checkbox"></label><button id="new-deal">New fictional deal</button><div id="notice" role="status"></div></nav><section id="create" hidden><h2>New fictional deal</h2><label>Fictional property (start with TEST)<input id="new-address" maxlength="105"></label><label>Fictional client (start with TEST)<input id="new-client" maxlength="105"></label><label>Representation<select id="new-side"><option>Buyer</option><option>Seller</option></select></label><label>Fictional data only<input id="fictional-confirm" type="checkbox"></label><button id="create-deal">Create deal</button><button id="cancel-deal">Cancel</button></section><div id="list"></div><div id="detail"></div></main><script src="/engine.js"></script><script src="/interface.js"></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Elysse Transaction Manager</title>
+<link rel="stylesheet" href="/interface.css">
+</head>
+<body>
+<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.6.7 · Local fictional sandbox — no real customer data</div></div><button id="logout" hidden>Sign out</button></div></header>
+<main>
+<section id="login-panel" class="panel login-panel">
+<h2>Sign in locally</h2>
+<p>Use the access key from your private Deal Tracker folder.</p>
+<label class="login-label" for="access-key">Local access key</label>
+<input id="access-key" type="password" autocomplete="off" spellcheck="false">
+<button id="login" class="primary">Sign in locally</button>
+</section>
+<div id="notice" class="notice" role="status" aria-live="polite"></div>
+<section id="workspace" hidden>
+<div class="workspace-heading"><div><h2>Deals</h2><p>Manage your fictional transactions and deadlines.</p></div><button id="new-deal" class="primary">New fictional deal</button></div>
+<section class="panel toolbar" aria-label="Deal filters">
+<nav aria-label="Deal views"><button id="active" aria-pressed="true">Active Deals</button><button id="closed" aria-pressed="false">Closed Deals</button></nav>
+<div class="filters">
+<label for="search">Search property or client<input id="search" type="search" placeholder="Search property or client"></label>
+<label for="side-filter">Representation<select id="side-filter"><option value="">All</option><option>Buyer</option><option>Seller</option></select></label>
+<label for="sort">Sort by<select id="sort"><option value="default">Default</option><option value="closing">Closing date</option><option value="address">Property</option></select></label>
+</div>
+<div class="options"><label><input id="show-archived" type="checkbox">Show archived deals</label><label><input id="show-all" type="checkbox">Show all 64 fields</label></div>
+</section>
+<section id="create" class="panel" hidden><h2>New fictional deal</h2><label>Fictional property (start with TEST)<input id="new-address" maxlength="105"></label><label>Fictional client (start with TEST)<input id="new-client" maxlength="105"></label><label>Representation<select id="new-side"><option>Buyer</option><option>Seller</option></select></label><label>Fictional data only<input id="fictional-confirm" type="checkbox"></label><div class="actions"><button id="create-deal" class="primary">Create deal</button><button id="cancel-deal">Cancel</button></div></section>
+<div class="dashboard"><section aria-label="Deal list"><div id="count" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="Transaction checklist"></section></div>
+<aside class="backup-note">Backup reminder: stop the local application and run the reviewed encrypted backup procedure after important changes. Keep the key private and separate from the backup.</aside>
+</section>
+</main>
+<script src="/engine.js"></script><script src="/interface.js"></script>
+</body></html>
