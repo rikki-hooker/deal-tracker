@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/interface.css">
 </head>
 <body>
-<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.6.7 · Local fictional sandbox — no real customer data</div></div><button id="logout" hidden>Sign out</button></div></header>
+<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.6.8 · Local fictional sandbox — no real customer data</div></div><button id="logout" hidden>Sign out</button></div></header>
 <main>
 <section id="login-panel" class="panel login-panel">
 <h2>Sign in locally</h2>
@@ -18,20 +18,23 @@
 </section>
 <div id="notice" class="notice" role="status" aria-live="polite"></div>
 <section id="workspace" hidden>
-<div class="workspace-heading"><div><h2>Deals</h2><p>Manage your fictional transactions and deadlines.</p></div><button id="new-deal" class="primary">New fictional deal</button></div>
+<div class="workspace-heading"><div><h2>Deals</h2><p>Manage your fictional transactions and deadlines.</p></div><div class="actions header-actions"><button id="export-csv">Download fictional CSV</button><button id="new-deal" class="primary">New fictional deal</button></div></div>
 <section class="panel toolbar" aria-label="Deal filters">
 <nav aria-label="Deal views"><button id="active" aria-pressed="true">Active Deals</button><button id="closed" aria-pressed="false">Closed Deals</button></nav>
 <div class="filters">
 <label for="search">Search property or client<input id="search" type="search" placeholder="Search property or client"></label>
 <label for="side-filter">Representation<select id="side-filter"><option value="">All</option><option>Buyer</option><option>Seller</option></select></label>
-<label for="sort">Sort by<select id="sort"><option value="default">Default</option><option value="closing">Closing date</option><option value="address">Property</option></select></label>
+<label for="sort">Sort by<select id="sort"><option value="default">Default</option><option value="closing">Closing date</option><option value="address">Property</option><option value="urgency">Next deadline</option><option value="completion">Completion (low to high)</option></select></label>
+<label for="deadline-filter">Deadline status<select id="deadline-filter"><option value="">All</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="upcoming">Next 7 days</option><option value="later">Later</option><option value="none">No open dated deadlines</option></select></label>
 </div>
 <div class="options"><label><input id="show-archived" type="checkbox">Show archived deals</label><label><input id="show-all" type="checkbox">Show all 64 fields</label></div>
 </section>
+<section id="deadline-summary" class="deadline-summary" aria-label="Open deadline summary" aria-live="polite"></section>
 <section id="create" class="panel" hidden><h2>New fictional deal</h2><label>Fictional property (start with TEST)<input id="new-address" maxlength="105"></label><label>Fictional client (start with TEST)<input id="new-client" maxlength="105"></label><label>Representation<select id="new-side"><option>Buyer</option><option>Seller</option></select></label><label>Fictional data only<input id="fictional-confirm" type="checkbox"></label><div class="actions"><button id="create-deal" class="primary">Create deal</button><button id="cancel-deal">Cancel</button></div></section>
 <div class="dashboard"><section aria-label="Deal list"><div id="count" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="Transaction checklist"></section></div>
 <aside class="backup-note">Backup reminder: stop the local application and run the reviewed encrypted backup procedure after important changes. Keep the key private and separate from the backup.</aside>
 </section>
 </main>
-<script src="/engine.js"></script><script src="/interface.js"></script>
+<script src="/engine.js"></script><script src="/workflow.js"></script>
+<script src="/interface.js"></script>
 </body></html>
