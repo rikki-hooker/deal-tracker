@@ -6,10 +6,35 @@ async function runLifecycle(localEnv,admin){
  app=await startStandalone(env);const origin=app.origin;browser=await chromium.launch();const page=await browser.newPage({viewport:{width:400,height:850}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const sign=async()=>{await page.goto(origin);await page.getByLabel('Local access key').fill(key);await page.getByRole('button',{name:'Sign in locally'}).click();await page.getByText('Authenticated local session',{exact:true}).waitFor()};
  const api=(path,method='GET',body)=>page.evaluate(async({path,method,body})=>{const r=await fetch(path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-tracker-request':'1'},body:method==='GET'?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()}},{path,method,body});
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Sign in locally',exact:true}).waitFor();
+ assert.equal(await page.locator('#workspace').isVisible(),false);
+ assert.equal(await page.getByRole('button',{name:'New fictional deal'}).isVisible(),false);
  await sign();
+ assert.equal(await page.locator('#login-panel').isVisible(),false);
+ assert.equal(await page.locator('#workspace').isVisible(),true);
+ assert.equal(await page.locator('#active').getAttribute('aria-pressed'),'true');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.getByRole('button',{name:'Closed Deals'}).click();
+ assert.equal(await page.locator('#closed').getAttribute('aria-pressed'),'true');
+ await page.getByRole('button',{name:'Active Deals'}).click();
+ await page.getByLabel('Search property or client').fill('no such fictional record');
+ await page.getByText('No matching deals. Adjust the filters or select another view.').waitFor();
+ await page.getByLabel('Search property or client').clear();
+ await page.getByLabel('Sort by').selectOption('closing');
+ await page.getByLabel('Sort by').selectOption('default');
+ await page.getByLabel('Representation',{exact:true}).selectOption('Seller');
+ assert.equal(await page.locator('#list .deal-meta').filter({hasText:'Buyer'}).count(),0);
+ await page.getByLabel('Representation',{exact:true}).selectOption('');
  assert.equal((await api('/records','POST',{address:'real address',client:'TEST Person',side:'Buyer',fictional:true})).status,400);
  await page.getByRole('button',{name:'New fictional deal'}).click();await page.getByLabel('Fictional property (start with TEST)').fill('TEST 300 Example Street');await page.getByLabel('Fictional client (start with TEST)').fill('TEST Fictional Client');await page.getByLabel('Fictional data only').check();await page.getByRole('button',{name:'Create deal',exact:true}).click();await page.getByText('Fictional deal created',{exact:true}).waitFor();
  let r=(await api('/records')).data.records.find(x=>x.id===630);assert.equal(r.values.length,64);assert.equal(r.values[0],'TEST 300 Example Street');assert.equal(r.serial,1);
+ await page.getByRole('button',{name:'Close checklist'}).click();
+ assert.equal(await page.locator('#detail').textContent(),'');
+ await page.locator('#list article').filter({hasText:'TEST 300 Example Street'}).getByRole('button',{name:'Open checklist'}).click();
+ await page.setViewportSize({width:1440,height:900});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.setViewportSize({width:400,height:850});
  await page.getByLabel('Show all 64 fields').check();assert.equal(await page.locator('#detail [id^="field-"]').count(),64);
  await page.getByLabel('Purchase Price',{exact:true}).fill('400000');await page.getByLabel('Purchase Price',{exact:true}).press('Tab');await page.getByText('Saved locally',{exact:true}).waitFor();
  assert.equal((await api('/records/630/archive','POST',{revision:0,serial:1,archived:true})).status,409);
@@ -27,6 +52,7 @@ async function runLifecycle(localEnv,admin){
  await assert.rejects(runtime.query("INSERT INTO transaction_records(account_id,deal_id,field_values) VALUES(621,631,'{}')"),e=>e.code==='42501');
  await admin.query('GRANT UPDATE ON tracker_local_events TO tracker_staging_runtime');assert.equal((await api('/records')).status,503);await admin.query('REVOKE UPDATE ON tracker_local_events FROM tracker_staging_runtime');
  await app.stop();app=await startStandalone(env);await sign();r=(await api('/records')).data.records.find(x=>x.id===630);assert.equal(r.serial,3);assert.equal(r.values[5],400000);
+ await page.getByRole('button',{name:'Sign out'}).click();await page.getByText('Signed out',{exact:true}).waitFor();assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#list').textContent(),'');assert.equal((await api('/records')).status,401);
  assert.equal(errors.length,0);console.log('V0.6.3 Chromium fictional create, 64 fields, stale/archive rejection, read-only archived detail, restoration, durable lifecycle history, role drift denial and restart persistence passed');
  }finally{if(browser)await browser.close();if(app)await app.stop();await runtime.end()}
 }
