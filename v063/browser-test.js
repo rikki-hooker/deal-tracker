@@ -1,4 +1,4 @@
-const assert=require('node:assert/strict'),crypto=require('node:crypto'),{chromium}=require('playwright'),{startStandalone}=require('./server'),{Pool}=require('pg'),{localConfig}=require('../v061/local-config');
+const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),{chromium}=require('playwright'),{startStandalone}=require('./server'),{Pool}=require('pg'),{localConfig}=require('../v061/local-config');
 async function runLifecycle(localEnv,admin){
  const key=crypto.randomBytes(32).toString('hex'),env={...localEnv,TRACKER_MODE:'standalone-fictional',TRACKER_LOCAL_ACCESS_KEY:key};let app,browser;
  const runtime=new Pool(localConfig(localEnv).pools.runtime);
@@ -9,6 +9,7 @@ async function runLifecycle(localEnv,admin){
  await page.goto(origin);
  await page.getByRole('button',{name:'Sign in locally',exact:true}).waitFor();
  assert.equal(await page.locator('#workspace').isVisible(),false);
+ assert.equal(await page.getByRole('button',{name:'Download fictional CSV'}).isVisible(),false);
  assert.equal(await page.getByRole('button',{name:'New fictional deal'}).isVisible(),false);
  await sign();
  assert.equal(await page.locator('#login-panel').isVisible(),false);
@@ -16,7 +17,7 @@ async function runLifecycle(localEnv,admin){
  assert.equal(await page.locator('#active').getAttribute('aria-pressed'),'true');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.getByRole('button',{name:'Closed Deals'}).click();
- assert.equal(await page.locator('#closed').getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('#closed').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#deadline-summary').isVisible(),false);assert.equal(await page.locator('#deadline-filter').isDisabled(),true);
  await page.getByRole('button',{name:'Active Deals'}).click();
  await page.getByLabel('Search property or client').fill('no such fictional record');
  await page.getByText('No matching deals. Adjust the filters or select another view.').waitFor();
@@ -37,12 +38,42 @@ async function runLifecycle(localEnv,admin){
  await page.setViewportSize({width:400,height:850});
  await page.getByLabel('Show all 64 fields').check();assert.equal(await page.locator('#detail [id^="field-"]').count(),64);
  await page.getByLabel('Purchase Price',{exact:true}).fill('400000');await page.getByLabel('Purchase Price',{exact:true}).press('Tab');await page.getByText('Saved locally',{exact:true}).waitFor();
+ const dates=await page.evaluate(()=>{const d=new Date();const format=x=>String(x.getMonth()+1).padStart(2,'0')+'/'+String(x.getDate()).padStart(2,'0')+'/'+String(x.getFullYear()).slice(-2);const y=new Date(d);y.setDate(y.getDate()-1);return {today:format(d),yesterday:format(y)}});
+ const setDate=async(label,value)=>{const f=page.getByLabel(label,{exact:true});await f.fill(value);await f.press('Tab');await page.getByText('Saved locally',{exact:true}).waitFor()};
+ await setDate('Closing Date',dates.today);
+ await page.locator('#detail .deadline-list').getByText('Due today',{exact:true}).waitFor();
+ await setDate('Earnest Money Due',dates.yesterday);
+ await page.locator('#detail .deadline-list').getByText('1d overdue',{exact:true}).waitFor();
+ await page.getByLabel('Earnest Money Delivered',{exact:true}).selectOption('Completed');
+ await page.waitForFunction(()=>!document.querySelector('#detail .deadline-list').textContent.includes('1d overdue'));
+ await page.getByLabel('Earnest Money Delivered',{exact:true}).selectOption('Not started');
+ await page.locator('#detail .deadline-list').getByText('1d overdue',{exact:true}).waitFor();
+ await page.getByLabel('Search property or client').fill('TEST 300');
+ assert.equal(await page.locator('#deadline-summary [data-state=overdue] b').textContent(),'1');
+ assert.equal(await page.locator('#deadline-summary [data-state=today] b').textContent(),'1');
+ await page.getByLabel('Deadline status').selectOption('overdue');
+ assert.equal(await page.locator('#list article').count(),1);
+ await page.getByLabel('Deadline status').selectOption('upcoming');
+ assert.equal(await page.locator('#list article').count(),0);
+ assert.equal(await page.getByRole('button',{name:'Download fictional CSV'}).isDisabled(),true);
+ await page.getByLabel('Deadline status').selectOption('today');
+ await page.getByLabel('Sort by').selectOption('urgency');
+ const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download fictional CSV'}).click()]);
+ assert.equal(download.suggestedFilename(),'deal-tracker-fictional-summary.csv');
+ const csv=fs.readFileSync(await download.path(),'utf8');assert.ok(csv.includes('"TEST 300 Example Street"'));assert.ok(csv.includes('"1d overdue"'));assert.ok(!csv.includes('101 Example Street'));assert.ok(!csv.includes(key));
+ await page.getByText('Fictional CSV download requested; keep the file local.',{exact:true}).waitFor();
+ await page.getByLabel('Deadline status').selectOption('');
+ await page.getByLabel('Search property or client').clear();
+ await page.getByLabel('Sort by').selectOption('completion');
+ await page.getByLabel('Sort by').selectOption('default');
+ await page.locator('#list article').filter({hasText:'TEST 300 Example Street'}).getByRole('button',{name:'Open checklist'}).click();
+ const latestBeforeArchive=(await api('/records')).data.records.find(x=>x.id===630);
  assert.equal((await api('/records/630/archive','POST',{revision:0,serial:1,archived:true})).status,409);
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Archive deal',exact:true}).click();await page.getByText('Archived locally',{exact:true}).waitFor();
  assert.equal(await page.locator('#list').getByText('TEST 300 Example Street').count(),0);
- assert.equal((await api('/records/630','PATCH',{revision:1,fieldId:'purchase_price',value:410000})).status,409);
+ assert.equal((await api('/records/630','PATCH',{revision:latestBeforeArchive.revision,fieldId:'purchase_price',value:410000})).status,409);
  assert.equal((await api('/records/630/archive','POST',{revision:1,serial:1,archived:false})).status,409);
- await page.getByLabel('Show archived deals').check();await page.getByRole('button',{name:'Open checklist'}).click();assert.equal(await page.getByLabel('Purchase Price',{exact:true}).isDisabled(),true);
+ await page.getByLabel('Show archived deals').check();assert.equal(await page.locator('#deadline-summary').isVisible(),false);assert.equal(await page.locator('#list .deadline-tag').count(),0);await page.getByRole('button',{name:'Open checklist'}).click();assert.equal(await page.getByLabel('Purchase Price',{exact:true}).isDisabled(),true);
  await page.getByRole('button',{name:'View audit history'}).click();await page.getByText(/User 622 · archived/).waitFor();
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Restore deal',exact:true}).click();await page.getByText('Restored locally',{exact:true}).waitFor();
  await page.getByLabel('Show archived deals').uncheck();
@@ -52,8 +83,8 @@ async function runLifecycle(localEnv,admin){
  await assert.rejects(runtime.query("INSERT INTO transaction_records(account_id,deal_id,field_values) VALUES(621,631,'{}')"),e=>e.code==='42501');
  await admin.query('GRANT UPDATE ON tracker_local_events TO tracker_staging_runtime');assert.equal((await api('/records')).status,503);await admin.query('REVOKE UPDATE ON tracker_local_events FROM tracker_staging_runtime');
  await app.stop();app=await startStandalone(env);await sign();r=(await api('/records')).data.records.find(x=>x.id===630);assert.equal(r.serial,3);assert.equal(r.values[5],400000);
- await page.getByRole('button',{name:'Sign out'}).click();await page.getByText('Signed out',{exact:true}).waitFor();assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#list').textContent(),'');assert.equal((await api('/records')).status,401);
- assert.equal(errors.length,0);console.log('V0.6.3 Chromium fictional create, 64 fields, stale/archive rejection, read-only archived detail, restoration, durable lifecycle history, role drift denial and restart persistence passed');
+ assert.equal(await page.locator('#list article').filter({hasText:'TEST 300 Example Street'}).locator('.deadline-tag').textContent(),'1d overdue');await page.getByRole('button',{name:'Sign out'}).click();await page.getByText('Signed out',{exact:true}).waitFor();assert.equal(await page.locator('#workspace').isVisible(),false);assert.equal(await page.locator('#list').textContent(),'');assert.equal((await api('/records')).status,401);
+ assert.equal(await page.locator('#deadline-summary').textContent(),'');assert.equal(errors.length,0);console.log('V0.6.8 deadline filtering, completion clearing, local CSV, archived/closed suppression and restart passed');console.log('V0.6.3 Chromium fictional create, 64 fields, stale/archive rejection, read-only archived detail, restoration, durable lifecycle history, role drift denial and restart persistence passed');
  }finally{if(browser)await browser.close();if(app)await app.stop();await runtime.end()}
 }
 module.exports={runLifecycle};
