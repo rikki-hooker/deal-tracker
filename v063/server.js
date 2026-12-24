@@ -1,7 +1,7 @@
 // Standalone fictional sandbox only. No network listener except loopback, no FUB/OAuth.
 const http=require('node:http'),crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path'),{Pool}=require('pg'),{localConfig}=require('../v061/local-config'),{probe}=require('./privileges'),{createStorage}=require('./storage'),{fields}=require('../demo-data.json'),{progress}=require('../engine'),{claims}=require('../v062/seed');
 const sha=v=>crypto.createHash('sha256').update(v).digest('hex');
-const paths={'/':['v063/interface.html','text/html; charset=utf-8'],'/interface.js':['v063/interface.js','application/javascript'],'/interface.css':['v067/interface.css','text/css'],'/engine.js':['engine.js','application/javascript']};
+const paths={'/':['v063/interface.html','text/html; charset=utf-8'],'/interface.js':['v063/interface.js','application/javascript'],'/interface.css':['v068/interface.css','text/css'],'/engine.js':['engine.js','application/javascript'],'/workflow.js':['v068/workflow.js','application/javascript']};
 async function startStandalone(env=process.env){
  if(env.TRACKER_MODE!=='standalone-fictional'||!(/^[a-f0-9]{64}$/.test(env.TRACKER_LOCAL_ACCESS_KEY||'')))throw Error('Invalid standalone configuration');
  const config=localConfig({...env,TRACKER_MODE:'dark'}),secret=sha(env.TRACKER_LOCAL_ACCESS_KEY);
