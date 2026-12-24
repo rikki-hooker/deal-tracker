@@ -51,7 +51,7 @@ async function start(a){
      handled=true;
      if(!['status\n','stop\n'].includes(input)){c.end('Invalid command\n');return}
      const stop=input==='stop\n';if(stop)stopping=true;
-     c.end(JSON.stringify({cluster:m.id,state:stopping?'stopping':'running'}),()=>{if(stop)requestStop()});
+     c.end(JSON.stringify({cluster:m.id,state:stopping?'stopping':'running'}));if(stop)requestStop();
     });
    });
    server.maxConnections=4;
@@ -86,7 +86,7 @@ async function main(){
  const [cmd,root,...args]=process.argv.slice(2);process.umask(0o077);
  if(['rotate-key','recover-key'].includes(cmd)){
   if(args.length!==1||args[0]!== (cmd==='rotate-key'?'--confirm-revoke-current-key':'--confirm-recover-and-revoke'))throw Error('Explicit confirmation required');
-  rotate(root,cmd==='recover-key');console.log('Access key replaced. Old access key revoked. Copy the new key privately before signing in.');return
+  const before=load(root,{allowAccessRecovery:true});if(before.m.mode!=='source'||!await fullyStopped(before))throw Error('Verified stopped source required');rotate(root,cmd==='recover-key');console.log('Access key replaced. Old access key revoked. Copy the new key privately before signing in.');return
  }
  const a=source(root);
  if(cmd==='backup'&&args.length===2)return backup(a,...args);
