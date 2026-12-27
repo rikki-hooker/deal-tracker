@@ -8,16 +8,12 @@ Evidence supplied by operator: Neon Free, AWS US East 1, PostgreSQL 18.7, max_co
 Clone the isolated development branch in a new directory; use the same Node 22 provided by Homebrew and npm ci --ignore-scripts. Run node --test v071/preflight.test.js first. In Neon Connect copy the DIRECT (pooling OFF) connection URL for main / neondb / neondb_owner. Do not use psql snippet or post the URL. In a normal Mac zsh prompt from the checkout, run:
 
 ```zsh
-(
-  unset NEON_URL
-  read -rs 'NEON_URL?Paste private direct Neon URL, then press Return: '
-  printf '\n'
-  printf '%s' "$NEON_URL" | env -i PATH="$PATH" node v071/preflight.js
-  unset NEON_URL
-)
+read -rs 'READY?Copy the new direct Neon URL, return here and press Return only: ' &&
+printf '\n' &&
+/usr/bin/pbpaste | env -i PATH="$PATH" node v071/preflight.js
 ```
 
-Only the sanitized JSON and final status may be shared. The script accepts the single approved endpoint, uses explicit TLS certificate and hostname verification with Node's trusted roots, requests channel binding, uses two independent direct sessions, sets sessions to read-only, verifies server version, current role, TLS and public inventory, checks cross-session advisory lock exclusion and release, then closes both connections. Session locks are transient. It never creates a database or role, writes any application table, changes provider settings, or makes FUB calls. No production access or secrets in CI. If output shows HOLD, do not delete any objects. If provider startup/SSL/lock restrictions prevent the test, stop and investigate; do not downgrade TLS or enable pooling.
+Only the sanitized JSON and final status may be shared. The script accepts the single approved endpoint, uses explicit TLS certificate and hostname verification with Node's trusted roots, requests channel binding, uses two independent direct sessions, sets sessions to read-only, verifies server version, current role, the actual authenticated client TLS sockets and public inventory, checks cross-session advisory lock exclusion and release, then closes both connections. Neon proxy terminates external TLS: backend pg_stat_ssl may report false/null without indicating unencrypted public traffic. Both client sockets must be encrypted, CA-authorized, TLS 1.2/1.3 and pass explicit hostname validation; backend flags are reported separately, not accepted as proof of client TLS. Owner can bypass RLS, so never use it for runtime. Session locks are transient. It never creates a database or role, writes any application table, changes provider settings, or makes FUB calls. No production access or secrets in CI. If output shows HOLD, do not delete any objects. If provider startup/SSL/lock restrictions prevent the test, stop and investigate; do not downgrade TLS or enable pooling.
 
 ## Subsequent gates, not yet implemented or passed
 - Review PostgreSQL 18 and Neon role ownership constraints against versioned migrations (v04/schema.sql, v042/policies.sql, v043/security.sql, v045/distributed.sql, v045/oauth-state.sql, v046/migration.sql, v047/atomic.sql, v048/reenable.sql, v049/gate.sql, v049/operator.sql, v049/browser.sql, v050/gate.sql). Unlike the temporary local cluster, the Neon owner is not a true superuser. Review role membership, SET ROLE, auditor function ownership transfer, safe schema grants, then explicitly verify no privilege creep. Keep release disabled/draining. No standalone lifecycle migration unless reviewed for this pilot.

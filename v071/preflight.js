@@ -36,8 +36,18 @@ const identitySQL=`SELECT current_database() AS db,current_user AS login,session
 function checkIdentity(x){
  if(!x||x.db!=='neondb'||x.login!=='neondb_owner'||x.session!==x.login||
   x.version_num<180000||x.version_num>=190000||
-  !x.tls||!['TLSv1.2','TLSv1.3'].includes(x.tls_version)||x.rolsuper||
+  x.rolsuper!==false||
   !x.rolcreaterole||!x.public_create)throw Error('Unexpected server identity or privileges');
+}
+// Neon terminates TLS at its endpoint proxy. pg_stat_ssl is backend telemetry,
+// not verification of the authenticated client-to-proxy TLS channel.
+function checkClientTLS(client,host){
+ const socket=client.connection?.stream;
+ if(socket?.encrypted!==true||socket.authorized!==true||
+    typeof socket.getProtocol!=='function'||typeof socket.getPeerCertificate!=='function')throw Error('Client TLS not verified');
+ const protocol=socket.getProtocol(),cert=socket.getPeerCertificate();
+ if(!['TLSv1.2','TLSv1.3'].includes(protocol)||!cert||!Object.keys(cert).length||checkServerIdentity(host,cert))throw Error('Client TLS identity invalid');
+ return protocol;
 }
 async function probe(Client,config){
  const clients=[];let stage='connect',locked=false;const key=[randomBytes(4).readInt32BE(),randomBytes(4).readInt32BE()];
@@ -45,6 +55,7 @@ async function probe(Client,config){
  try{
   a=new Client(config);clients.push(a);a.on?.('error',()=>{});await a.connect();
   b=new Client(config);clients.push(b);b.on?.('error',()=>{});await b.connect();
+  stage='client TLS';const tlsA=checkClientTLS(a,config.host),tlsB=checkClientTLS(b,config.host);
   for(const c of clients){await c.query('SET default_transaction_read_only = on');await c.query("SET lock_timeout = '2s'")}
   stage='identity';const x=(await a.query(identitySQL)).rows[0],y=(await b.query(identitySQL)).rows[0];
   checkIdentity(x);checkIdentity(y);if(x.pid===y.pid)throw Error('Sessions not independent');
@@ -62,7 +73,7 @@ async function probe(Client,config){
   if((await b.query('SELECT pg_try_advisory_lock($1,$2) AS ok',key)).rows[0].ok!==true)throw Error('Lock transfer failed');
   if((await b.query('SELECT pg_advisory_unlock($1,$2) AS ok',key)).rows[0].ok!==true)throw Error('Lock release failed');
   if((await b.query('SELECT pg_backend_pid() AS pid')).rows[0].pid!==y.pid)throw Error('Backend changed');
-  return {postgres_version:x.version,tls:x.tls_version,server_certificate_verified:true,independent_session_locks:true,max_connections:x.max_connections,reserved_connections:x.reserved,privileged_reserved_connections:x.privileged_reserved,owner_can_create_role:x.rolcreaterole,owner_neon_superuser_membership:x.neon_superuser,...inventory};
+  return {postgres_version:x.version,client_tls:[tlsA,tlsB],server_certificate_verified:true,backend_tls_reported:[x.tls,y.tls],backend_tls_versions:[x.tls_version,y.tls_version],independent_session_locks:true,max_connections:x.max_connections,reserved_connections:x.reserved,privileged_reserved_connections:x.privileged_reserved,owner_can_create_role:x.rolcreaterole,owner_neon_superuser_membership:x.neon_superuser,...inventory};
  }catch{throw Error('Preflight failed at '+stage+'; no schema changes attempted')}
  finally{if(locked&&a)await a.query('SELECT pg_advisory_unlock($1,$2)',key).catch(()=>{});await Promise.allSettled(clients.map(c=>c.end()))}
 }
@@ -76,4 +87,4 @@ async function main(){
  console.log('V0.7.1 Neon read-only preflight passed; schema initialization remains on hold.');
 }
 if(require.main===module)main().catch(e=>{console.error(e.message.startsWith('Preflight failed at ')?e.message:'Preflight stopped: invalid input or local prerequisite');process.exitCode=1});
-module.exports={connectionOptions,checkIdentity,probe};
+module.exports={connectionOptions,checkIdentity,checkClientTLS,probe};
