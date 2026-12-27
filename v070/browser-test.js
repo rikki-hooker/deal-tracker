@@ -44,7 +44,7 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
   }
   return route.abort();
  });
- const pp=await pc.newPage();const errors=[];const evidence=[];pc.on('response',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js'].includes(u.pathname))evidence.push(u.pathname+':'+r.status())}catch{}});pc.on('requestfailed',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js'].includes(u.pathname))evidence.push(u.pathname+':'+(r.failure()?.errorText||'request-failed'))}catch{}});pp.on('pageerror',e=>errors.push(e.message));
+ const pp=await pc.newPage();const errors=[];const evidence=[];pc.on('response',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js','/pilot.css','/records','/session/ready','/oauth/callback','/oauth/start','/logout'].includes(u.pathname))evidence.push(u.pathname+':'+r.status())}catch{}});pc.on('requestfailed',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js','/pilot.css','/records','/session/ready','/oauth/callback','/oauth/start','/logout'].includes(u.pathname))evidence.push(u.pathname+':'+(r.failure()?.errorText||'request-failed'))}catch{}});pp.on('pageerror',e=>errors.push(e.message));
  await pp.goto(origin+'/workspace');assert.equal(await pp.getByRole('button',{name:'Open checklist'}).count(),0);
  const direct=(p,method='GET',body={})=>pp.evaluate(async({p,method,body})=>{const r=await fetch(p,{method,headers:method==='GET'?{}:{'Content-Type':'application/json','X-Tracker-Request':'1'},body:method==='GET'?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()}},{p,method,body});
  assert.equal((await direct('/records')).status,401);
@@ -53,7 +53,11 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  const frame=pp.frameLocator('iframe');const link=frame.getByRole('link',{name:'Open Deal Tracker'});
  try{await link.waitFor({timeout:10000})}catch(e){console.log('Fixture route status only:',evidence.join(','));throw e}const [dashboard]=await Promise.all([pc.waitForEvent('page'),link.click()]);dashboard.on('pageerror',e=>errors.push(e.message));
  await dashboard.getByRole('button',{name:'Authorize this contact'}).click();
- await dashboard.getByText('Authenticated pilot session',{exact:true}).waitFor();
+ try{await dashboard.getByText('Authenticated pilot session',{exact:true}).waitFor({timeout:10000})}catch{
+ console.log('Pilot route status only:',evidence.join(','));
+ console.log('Pilot browser errors:',errors.map(e=>e.includes('is not defined')?'undefined binding':e.includes('null')?'null access':e.includes('JSON')?'JSON parse':'other').join(','));
+ const probe=await dashboard.evaluate(async()=>{const r=await fetch('/records');return {status:r.status,keys:Object.keys(await r.json())}}).catch(()=>({status:'unavailable'}));console.log('Pilot records probe:',JSON.stringify(probe));throw Error('Pilot dashboard authentication/render check failed');
+ }
  assert.equal(new URL(dashboard.url()).pathname,'/workspace');assert.equal(new URL(dashboard.url()).hash,'');
  await dashboard.getByRole('button',{name:'Open checklist'}).click();
  await dashboard.getByLabel('Show all 64 fields').check();assert.equal(await dashboard.locator('#detail [id^="field-"]').count(),64);

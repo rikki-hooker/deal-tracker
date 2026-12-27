@@ -37,9 +37,10 @@ function scopedStorage(runtime,authenticate,scope){
  };
 }
 const baseHeaders={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Permissions-Policy':'camera=(), microphone=(), geolocation=()'};
-const assets={'/workspace':['v070/interface.html','text/html; charset=utf-8'],'/pilot.js':['v070/interface.js','application/javascript'],'/pilot.css':['v068/interface.css','text/css'],'/workflow.js':['v068/workflow.js','application/javascript'],'/engine.js':['engine.js','application/javascript'],'/launch':['v070/launch.html','text/html; charset=utf-8'],'/launch.js':['v070/launch.js','application/javascript'],'/embed.js':['v070/embed.js','application/javascript']};
+const assets={'/pilot.js':[['engine.js','v068/workflow.js','v070/interface.js'],'application/javascript'],'/workspace':['v070/interface.html','text/html; charset=utf-8'],'/pilot.css':['v068/interface.css','text/css'],'/launch':['v070/launch.html','text/html; charset=utf-8'],'/launch.js':['v070/launch.js','application/javascript'],'/embed.js':['v070/embed.js','application/javascript']};
 function page(file,type,frame='none'){
- return new Response(fs.readFileSync(path.join(__dirname,'..',file)),{headers:{...baseHeaders,'Content-Type':type,'Content-Security-Policy':"default-src 'none'; script-src 'self'"+(frame==='none'?'':' https://eia.followupboss.com')+"; style-src 'self'; connect-src 'self'; frame-ancestors "+(frame==='none'?"'none'":frame)+"; base-uri 'none'; form-action 'none'; object-src 'none'"}});
+ const body=(Array.isArray(file)?file:[file]).map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n;\n');
+ return new Response(body,{headers:{...baseHeaders,'Content-Type':type,'Content-Security-Policy':"default-src 'none'; script-src 'self'"+(frame==='none'?'':' https://eia.followupboss.com')+"; style-src 'self'; connect-src 'self'; frame-ancestors "+(frame==='none'?"'none'":frame)+"; base-uri 'none'; form-action 'none'; object-src 'none'"}});
 }
 function compose({mode,origin,frameOrigin,pilot,credentials,transport,system,systemKey,secret,authFactory,authPool,runtimePool,gatePool,rateKey,launchVault,repo,clock=Date.now,verifiedIngress=false,enabled=false}){
  if(mode!=='isolated-fixture'||process.env.GITHUB_ACTIONS!=='true'||new URL(origin).hostname!=='127.0.0.1'||new URL(origin).protocol!=='https:'||new URL(frameOrigin).origin!==frameOrigin||new URL(frameOrigin).protocol!=='https:'||new URL(frameOrigin).hostname!=='localhost')throw Error('Fixture only');
