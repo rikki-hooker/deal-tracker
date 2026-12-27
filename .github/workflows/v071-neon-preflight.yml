@@ -17,7 +17,7 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts
       - run: node --check v071/preflight.js
-      - run: node --test v071/preflight.test.js
+      - run: node --test v071/preflight.test.js v071/rehearsal.test.js
       - run: npm test
       - name: Confirm no Vercel auto-deployment
         run: node -e "require('node:assert/strict').equal(require('./vercel.json').git.deploymentEnabled,false)"

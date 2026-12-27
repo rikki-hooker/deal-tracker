@@ -23,3 +23,20 @@ Only the sanitized JSON and final status may be shared. The script accepts the s
 - Hosted application mounting, authorized test deployment, credential rotation and real FUB/OAuth integration remain separate gates. Preserve Vercel deployment hold. No completion or production claim until actual acceptance evidence.
 
 Official provider references: https://neon.com/docs/connect/connect-securely ; https://neon.com/docs/connect/connection-pooling ; https://neon.com/docs/reference/compatibility .
+
+
+## Approved rollback-only migration rehearsal
+
+Operator confirmed Better Auth disabled, Data API off; leave existing `neon_auth` schema and provider configuration untouched. Run only against the fixed direct hostname and existing fictional testing database. This is not permanent initialization or approval to deploy. The rehearsal hashes all twelve reviewed SQL files, strips only the two pinned outer transaction wrappers and temporarily grants auditor ownership prerequisites, revoking schema CREATE after trigger installation. It does not alter the original SQL files. All DDL/DML uses a single transaction with an advisory transaction lock and timeouts, never commits, and makes no external service calls other than connecting to the approved database. Five temporary NOLOGIN roles, sixteen tables, release gate disabled/draining, forced RLS, restricted table/column permissions, security-definer trigger ownership, and synthetic cross-account denial/audit behavior are checked. Synthetic keys exercise the 64-field audit invariant, not the application field dictionary. Actual restricted LOGIN credentials, application integration and recovery are separate future gates.
+
+The script accepts an empty public object inventory and no tracker roles, with either no non-system schema or exactly the previously identified `neon_auth` owned by `neon_auth`. It attempts rollback on failure, closes the connection, then makes a fresh verified TLS read-only connection to compare public objects, roles, schema names/owners, public ACL and managed auth relation catalog fingerprint with the initial inventory. A failed test must remain HOLD even if cleanup succeeds. Cleanup verification is catalog-level, not a provider-wide backup/restore or audit of auth user data. Never delete objects to force a pass.
+
+From the Mac V0.7.1 checkout, with Node 22 and locked dependencies already installed:
+```zsh
+node --test v071/preflight.test.js v071/rehearsal.test.js &&
+read -rs 'READY?Copy direct Neon URL privately, then return here and press Return: ' &&
+printf '\n' &&
+pbpaste | env -i PATH="$PATH" node v071/rehearsal.js
+```
+
+When prompted, copy the DIRECT connection string from Neon (pooling OFF), return to Terminal and press Return without pasting. Clear clipboard afterwards by copying harmless text. Share only sanitized JSON. If a credential was exposed previously, rotate it before use. A PASS with explicit rollback and independent cleanup verified is required for review; permanent initialization is not authorized by PASS. Current offline tests exercise the pinned source, inventory rejection and failure/rollback/cleanup logic with mock sessions, not actual PostgreSQL behavior.
