@@ -1,1 +1,11 @@
-{"rewrites":[{"source":"/embedded","destination":"/api/embedded"}]}
+{
+  "git": {
+    "deploymentEnabled": false
+  },
+  "rewrites": [
+    {
+      "source": "/embedded",
+      "destination": "/api/embedded"
+    }
+  ]
+}
