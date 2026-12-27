@@ -50,11 +50,12 @@ const identitySQL=`SELECT current_database() AS db,current_user AS login,session
  has_schema_privilege(current_user,'public','CREATE') AS public_create,
  pg_has_role(current_user,'neon_superuser','MEMBER') AS neon_superuser
  FROM pg_roles r WHERE r.rolname=current_user`;
+// pg-types 2.2.0 does not register name[] (OID 1003). Cast catalog names to text before ARRAY.
 const inventorySQL=`SELECT
- ARRAY(SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' ORDER BY c.relname) AS relations,
+ ARRAY(SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' ORDER BY c.relname) AS relations,
  ARRAY(SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' ORDER BY p.oid::regprocedure::text) AS functions,
- ARRAY(SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' ORDER BY t.typname) AS types,
- ARRAY(SELECT rolname FROM pg_roles WHERE left(rolname,8)='tracker_' ORDER BY rolname) AS roles,
+ ARRAY(SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' ORDER BY t.typname) AS types,
+ ARRAY(SELECT rolname::text FROM pg_roles WHERE left(rolname,8)='tracker_' ORDER BY rolname) AS roles,
  ARRAY(SELECT nspname||':'||pg_get_userbyid(nspowner) FROM pg_namespace WHERE left(nspname,3)<>'pg_' AND nspname NOT IN ('public','information_schema') ORDER BY nspname) AS schemas,
  (SELECT nspacl::text FROM pg_namespace WHERE nspname='public') AS public_acl,
  (SELECT md5(COALESCE(string_agg(c.relname||':'||c.relkind::text||':'||pg_get_userbyid(c.relowner),',' ORDER BY c.relname),'')) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='neon_auth') AS auth_catalog`;
@@ -126,10 +127,10 @@ async function fictional(c){
 async function rehearsal(Client,opts){
  const run=prepare();
  assert.equal(opts.host,HOST);assert.equal(opts.database,'neondb');assert.equal(opts.user,'neondb_owner');
- let c,baseline,stage='connect',failed=null,rolledBack=false,attempted=false,cleanup=false;
+ let c,baseline,stage='connect',failed=null,sqlstate=null,rolledBack=false,attempted=false,cleanup=false;
  try{
   c=await open(Client,opts);
-  stage='baseline';baseline=await inventory(c);pristine(baseline);
+  stage='baseline query';baseline=await inventory(c);stage='baseline inventory';pristine(baseline);
   stage='transaction';await c.query('BEGIN');attempted=true;
   await c.query("SET LOCAL idle_in_transaction_session_timeout='30s'; SET LOCAL lock_timeout='2s'; SET LOCAL search_path=public,pg_catalog");
   assert.equal((await c.query('SELECT pg_try_advisory_xact_lock(490049) AS locked')).rows[0].locked,true);
@@ -143,7 +144,7 @@ async function rehearsal(Client,opts){
   stage='role, gate and privilege checks';await verifyRoles(c);
   stage='fictional RLS and audit checks';await fictional(c);
   assert.equal((await c.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id,txid);
- }catch{failed=stage}
+ }catch(e){failed=stage;sqlstate=typeof e?.code==='string'&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:null}
  finally{
   if(c){if(attempted)try{await c.query('ROLLBACK');rolledBack=true}catch{};await c.end().catch(()=>{})}
  }
@@ -152,7 +153,7 @@ async function rehearsal(Client,opts){
   try{observer=await open(Client,opts);await observer.query('SET default_transaction_read_only=on');assert.deepEqual(await inventory(observer),baseline);pristine(baseline);cleanup=true}
   catch{}finally{if(observer)await observer.end().catch(()=>{})}
  }
- return {result:!failed&&rolledBack&&cleanup?'PASS':'HOLD',failed_stage:failed,transaction_attempted:attempted,explicit_rollback:rolledBack,independent_cleanup_verified:cleanup,migrations_rehearsed:!failed?run.length:null,permanent_initialization_authorized:false};
+ return {result:!failed&&rolledBack&&cleanup?'PASS':'HOLD',failed_stage:failed,sqlstate,transaction_attempted:attempted,explicit_rollback:rolledBack,independent_cleanup_verified:cleanup,migrations_rehearsed:!failed?run.length:null,permanent_initialization_authorized:false};
 }
 async function main(){
  if(process.stdin.isTTY||process.argv.length!==2||Number(process.versions.node.split('.')[0])!==22)throw Error('local prerequisite');

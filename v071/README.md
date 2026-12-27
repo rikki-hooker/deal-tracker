@@ -40,3 +40,7 @@ pbpaste | env -i PATH="$PATH" node v071/rehearsal.js
 ```
 
 When prompted, copy the DIRECT connection string from Neon (pooling OFF), return to Terminal and press Return without pasting. Clear clipboard afterwards by copying harmless text. Share only sanitized JSON. If a credential was exposed previously, rotate it before use. A PASS with explicit rollback and independent cleanup verified is required for review; permanent initialization is not authorized by PASS. Current offline tests exercise the pinned source, inventory rejection and failure/rollback/cleanup logic with mock sessions, not actual PostgreSQL behavior.
+
+### Inventory parser correction
+
+Operator supplied five empty catalog categories following Better Auth disablement and password rotation. Locked pg-types 2.2.0 does not register name[] (OID 1003); catalog names are now explicitly cast to text before array construction. No inventory allowlist or rollback safeguard was relaxed. Baseline query versus validation failures are distinguished and only a five-character SQLSTATE may be reported. The actual driver parser behavior is checked in offline CI. Do not re-use the previously exposed credential.

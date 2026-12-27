@@ -56,7 +56,7 @@ test('dirty baseline never begins a transaction',async()=>{
 test('migration failure rolls back, closes, verifies independent cleanup',async()=>{
  const {Client,clients}=fake();
  const r=await rehearsal(Client,options);
- assert.deepEqual(r,{result:'HOLD',failed_stage:'restricted runtime role',transaction_attempted:true,explicit_rollback:true,independent_cleanup_verified:true,migrations_rehearsed:null,permanent_initialization_authorized:false});
+ assert.deepEqual(r,{result:'HOLD',failed_stage:'restricted runtime role',sqlstate:null,transaction_attempted:true,explicit_rollback:true,independent_cleanup_verified:true,migrations_rehearsed:null,permanent_initialization_authorized:false});
  assert.equal(clients.length,2);assert.equal(clients[0].log.at(-1),'ROLLBACK');assert.ok(clients.every(c=>c.ended));
  assert.ok(clients[1].log.includes('SET default_transaction_read_only=on'));
  assert.ok(!clients.flatMap(c=>c.log).includes('COMMIT'));
@@ -65,4 +65,11 @@ test('rollback failure and unexpected remaining objects cannot pass',async()=>{
  const {Client}=fake({rollbackFails:true,cleanupDirty:true});
  const r=await rehearsal(Client,options);
  assert.equal(r.result,'HOLD');assert.equal(r.explicit_rollback,false);assert.equal(r.independent_cleanup_verified,false);
+});
+
+test('catalog inventory uses text arrays; unparsed name arrays cannot pass',async()=>{
+ const {Client,clients}=fake();await rehearsal(Client,options);
+ const sql=clients[0].log.find(q=>q.includes('AS relations'));
+ for(const expr of ['c.relname::text','t.typname::text','rolname::text'])assert.ok(sql.includes('ARRAY(SELECT '+expr));
+ assert.throws(()=>pristine({...baseline,relations:'{}'}));
 });
