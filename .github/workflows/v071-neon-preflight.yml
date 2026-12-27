@@ -1,0 +1,23 @@
+name: V0.7.1 offline Neon preflight unit acceptance
+on:
+  push:
+    branches: [v0.7.1-neon-integration]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: node --check v071/preflight.js
+      - run: node --test v071/preflight.test.js
+      - run: npm test
+      - name: Confirm no Vercel auto-deployment
+        run: node -e "require('node:assert/strict').equal(require('./vercel.json').git.deploymentEnabled,false)"

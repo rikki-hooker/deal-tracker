@@ -1,0 +1,29 @@
+# V0.7.1 Neon compatibility development — HOLD
+
+Base/rollback: V0.7.0 050010f3d29668eee3ab1c76780e0e8cde8ed896. Only the approved isolated fictional database `deal-tracker-v070-testing`, endpoint ID `ep-polished-forest-bmt7a13f`, database `neondb` and owner login are allowed for this preflight. Owner is only for manual compatibility/migration work; never use it for runtime or publish it as application credentials. No FUB or Google Sheet changes, live OAuth, hosted deployment, additional provisioning, or paid upgrades. No secret values in output, Git, CI, shell history, or chat.
+
+Evidence supplied by operator: Neon Free, AWS US East 1, PostgreSQL 18.7, max_connections 112, sole owner neondb_owner, six-hour restore window, 0 connected Vercel projects. The label "Production" on Neon main is not approval for real data. Keep the resource disconnected. Verify no existing user objects and no additional managed schemas before migration.
+
+## Local Mac read-only acceptance
+Clone the isolated development branch in a new directory; use the same Node 22 provided by Homebrew and npm ci --ignore-scripts. Run node --test v071/preflight.test.js first. In Neon Connect copy the DIRECT (pooling OFF) connection URL for main / neondb / neondb_owner. Do not use psql snippet or post the URL. In a normal Mac zsh prompt from the checkout, run:
+
+```zsh
+(
+  unset NEON_URL
+  read -rs 'NEON_URL?Paste private direct Neon URL, then press Return: '
+  printf '\n'
+  printf '%s' "$NEON_URL" | env -i PATH="$PATH" node v071/preflight.js
+  unset NEON_URL
+)
+```
+
+Only the sanitized JSON and final status may be shared. The script accepts the single approved endpoint, uses explicit TLS certificate and hostname verification with Node's trusted roots, requests channel binding, uses two independent direct sessions, sets sessions to read-only, verifies server version, current role, TLS and public inventory, checks cross-session advisory lock exclusion and release, then closes both connections. Session locks are transient. It never creates a database or role, writes any application table, changes provider settings, or makes FUB calls. No production access or secrets in CI. If output shows HOLD, do not delete any objects. If provider startup/SSL/lock restrictions prevent the test, stop and investigate; do not downgrade TLS or enable pooling.
+
+## Subsequent gates, not yet implemented or passed
+- Review PostgreSQL 18 and Neon role ownership constraints against versioned migrations (v04/schema.sql, v042/policies.sql, v043/security.sql, v045/distributed.sql, v045/oauth-state.sql, v046/migration.sql, v047/atomic.sql, v048/reenable.sql, v049/gate.sql, v049/operator.sql, v049/browser.sql, v050/gate.sql). Unlike the temporary local cluster, the Neon owner is not a true superuser. Review role membership, SET ROLE, auditor function ownership transfer, safe schema grants, then explicitly verify no privilege creep. Keep release disabled/draining. No standalone lifecycle migration unless reviewed for this pilot.
+- Adapt the strict dark-stage privilege probe to the fixed Neon database identity without loosening restrictions. Establish three independent restricted logins, verify TLS and role/table/column/function/RLS matrix (including PG18 privilege changes), and use only fictional fixtures. Do not use owner for the runtime.
+- Exercise persistence, denied access, concurrent revisions, audit trigger and verified backup/restore with an isolated local recovery target (no second hosted resource without approval).
+- Validate distributed connection admission; observed 112 total is not 112 usable application sessions. The prior gate/auth/runtime pool maxima total 11 per instance. Do not expose publicly until global admission and reserve are validated.
+- Hosted application mounting, authorized test deployment, credential rotation and real FUB/OAuth integration remain separate gates. Preserve Vercel deployment hold. No completion or production claim until actual acceptance evidence.
+
+Official provider references: https://neon.com/docs/connect/connect-securely ; https://neon.com/docs/connect/connection-pooling ; https://neon.com/docs/reference/compatibility .
