@@ -16,7 +16,7 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
  server=https.createServer({key:fs.readFileSync('/tmp/tracker-test-key.pem'),cert:fs.readFileSync('/tmp/tracker-test-cert.pem')});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin='https://127.0.0.1:'+server.address().port;
  const authFactory=(stateStore,checkedMember=member)=>authorization({repo,credentials:cred,transport,system:'fictional',systemKey:'fictional',member:checkedMember,secret,clock,clientId:'fictional',clientSecret:'fictional',redirectUri:origin+'/oauth/callback',stateStore});
  const handler=browserSession({origin,pool:a,launchVault,authFactory,storageFactory:auth=>createStorage(r,auth),ids:async()=>[4],repo,fields,clock});
- const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,enabled:true};const make=process.env.V050_CANDIDATE==='1'?flags=>readinessCandidate({...options,gatePool:gate,authPool:a,runtimePool:r,maxActive:2,...flags}):flags=>candidate({...options,pool:r,...flags});const app=make({verifiedIngress:true});let pilotMode=false;const pilotApp=compose({mode:'isolated-fixture',origin,frameOrigin:'https://app.followupboss.com',pilot:{accountId:1,userId:2,personId:3,dealId:4},credentials:cred,transport,system:'fictional',systemKey:'fictional',secret,authFactory,authPool:a,runtimePool:r,gatePool:gate,rateKey:crypto.randomBytes(32),launchVault,repo,clock,verifiedIngress:true,enabled:true});const render=process.env.V051_RENDER==='1'?renderAdapter({origin,dispatch:app,maxActive:2,verify:q=>q.socket.remoteAddress==='127.0.0.1'?'192.0.2.7':null}):null;
+ const options={origin,frameOrigin:'https://app.followupboss.com',rateKey:crypto.randomBytes(32),browser:handler,enabled:true};const make=process.env.V050_CANDIDATE==='1'?flags=>readinessCandidate({...options,gatePool:gate,authPool:a,runtimePool:r,maxActive:2,...flags}):flags=>candidate({...options,pool:r,...flags});const app=make({verifiedIngress:true});let pilotMode=false;const parentOrigin='https://localhost:'+server.address().port;const pilotApp=compose({mode:'isolated-fixture',origin,frameOrigin:parentOrigin,pilot:{accountId:1,userId:2,personId:3,dealId:4},credentials:cred,transport,system:'fictional',systemKey:'fictional',secret,authFactory,authPool:a,runtimePool:r,gatePool:gate,rateKey:crypto.randomBytes(32),launchVault,repo,clock,verifiedIngress:true,enabled:true});const render=process.env.V051_RENDER==='1'?renderAdapter({origin,dispatch:app,maxActive:2,verify:q=>q.socket.remoteAddress==='127.0.0.1'?'192.0.2.7':null}):null;
  server.on('request',async(q,s)=>{try{
  if(q.url==='/'){s.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; connect-src 'self'; frame-ancestors 'none'"});return s.end('<title>Isolated fixture</title>')}
  if(render&&!pilotMode)return render.handle(q,s);const chunks=[];for await(const c of q)chunks.push(c);
@@ -37,7 +37,7 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
   const u=new URL(route.request().url());
   if(u.origin===origin)return route.continue();
   if(u.href==='https://eia.followupboss.com/embeddedApps-v1.0.0.js')return route.fulfill({status:200,contentType:'application/javascript',body:'/* offline SDK fixture */'});
-  if(u.origin==='https://app.followupboss.com'&&u.pathname==='/fixture'){
+  if(u.origin===parentOrigin&&u.pathname==='/fixture'){
    const src=embed.href.replaceAll('&','&amp;');return route.fulfill({status:200,contentType:'text/html',body:'<iframe title="Fixture contact" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox" src="'+src+'"></iframe>'})
   }
   if(u.origin==='https://app.followupboss.com'&&u.pathname==='/oauth/authorize'){
@@ -45,14 +45,14 @@ const {atomic}=require('../v047/atomic'),{authorization}=require('../v047/author
   }
   return route.abort();
  });
- const pp=await pc.newPage();const errors=[];pp.on('pageerror',e=>errors.push(e.message));
+ const pp=await pc.newPage();const errors=[];const evidence=[];pc.on('response',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js'].includes(u.pathname))evidence.push(u.pathname+':'+r.status())}catch{}});pc.on('requestfailed',r=>{try{const u=new URL(r.url());if(u.origin===origin&&['/embedded','/embed.js','/launch','/launch.js','/workspace','/pilot.js'].includes(u.pathname))evidence.push(u.pathname+':request-failed')}catch{}});pp.on('pageerror',e=>errors.push(e.message));
  await pp.goto(origin+'/workspace');assert.equal(await pp.getByRole('button',{name:'Open checklist'}).count(),0);
  const direct=(p,method='GET',body={})=>pp.evaluate(async({p,method,body})=>{const r=await fetch(p,{method,headers:method==='GET'?{}:{'Content-Type':'application/json','X-Tracker-Request':'1'},body:method==='GET'?undefined:JSON.stringify(body)});return {status:r.status,data:await r.json()}},{p,method,body});
  assert.equal((await direct('/records')).status,401);
  assert.equal((await pp.goto(origin+'/embedded?context=bad&signature=bad')).status(),403);
- await pp.goto('https://app.followupboss.com/fixture');
+ await pp.goto(parentOrigin+'/fixture');
  const frame=pp.frameLocator('iframe');const link=frame.getByRole('link',{name:'Open Deal Tracker'});
- await link.waitFor();const [dashboard]=await Promise.all([pc.waitForEvent('page'),link.click()]);dashboard.on('pageerror',e=>errors.push(e.message));
+ try{await link.waitFor({timeout:10000})}catch(e){console.log('Fixture route status only:',evidence.join(','));throw e}const [dashboard]=await Promise.all([pc.waitForEvent('page'),link.click()]);dashboard.on('pageerror',e=>errors.push(e.message));
  await dashboard.getByRole('button',{name:'Authorize this contact'}).click();
  await dashboard.getByText('Authenticated pilot session',{exact:true}).waitFor();
  assert.equal(new URL(dashboard.url()).pathname,'/workspace');assert.equal(new URL(dashboard.url()).hash,'');
