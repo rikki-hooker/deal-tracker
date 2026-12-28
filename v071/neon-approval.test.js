@@ -43,3 +43,13 @@ test('inventory diagnostics preserve all safety blockers and do not expose objec
  assert.deepEqual(inventoryBlockers(no),['other database client sessions present','public_relations not empty','default_privileges not empty','unexpected public schema owner','bootstrap superuser not verified']);
  assert.ok(!JSON.stringify(no).includes('private-'));assert.ok(!JSON.stringify(no).includes('unexpected-name'));
 });
+test('only the exact observed provider default ACLs are accepted',()=>{
+ const {defaultPrivilegesAllowed}=require('./initialization');
+ const make=(object_type,privs)=>({object_type,scope:'public',owner:'cloud_admin',owner_superuser:true,raw_acl:'fictional',
+ entries:privs.map(privilege_type=>({grantor:'cloud_admin',grantee:'neon_superuser',privilege_type,is_grantable:true}))});
+ const rows=[make('S',['SELECT','UPDATE','USAGE']),make('r',['DELETE','INSERT','MAINTAIN','SELECT','TRUNCATE','UPDATE'])];
+ assert.equal(defaultPrivilegesAllowed([]),true);assert.equal(defaultPrivilegesAllowed(rows),true);
+ for(const mutate of [a=>a[0].owner='neondb_owner',a=>a[0].owner_superuser=false,a=>a[0].scope='global',a=>a[0].entries[0].grantee='PUBLIC',a=>a[0].entries[0].grantor='neondb_owner',a=>a[0].entries[0].is_grantable=false,a=>a[1].entries.push({...a[1].entries[0],privilege_type:'REFERENCES'}),a=>a.pop(),a=>a.push(make('f',['EXECUTE']))]){
+  const a=structuredClone(rows);mutate(a);assert.equal(defaultPrivilegesAllowed(a),false);
+ }
+});

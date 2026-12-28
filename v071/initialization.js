@@ -130,13 +130,33 @@ async function connect(config,observer=false){
 }
 async function baseline(c,stage=()=>{}){
  stage('public objects and schemas inventory');const i=await inventory(c);
- stage('default privileges inventory');i.defaults=(await c.query("SELECT defaclobjtype,defaclacl::text FROM pg_default_acl WHERE defaclnamespace IN (0,'public'::regnamespace) ORDER BY defaclrole,defaclnamespace,defaclobjtype")).rows;
+ stage('default privileges inventory');i.defaults=(await c.query(`SELECT d.defaclobjtype AS object_type,CASE WHEN d.defaclnamespace=0 THEN 'global' ELSE 'public' END AS scope,
+ pg_get_userbyid(d.defaclrole) AS owner,r.rolsuper AS owner_superuser,d.defaclacl::text AS raw_acl,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('grantor',pg_get_userbyid(x.grantor),'grantee',CASE WHEN x.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END,'privilege_type',x.privilege_type,'is_grantable',x.is_grantable) ORDER BY x.privilege_type,x.grantee,x.grantor) FROM aclexplode(d.defaclacl) x),'[]'::jsonb) AS entries
+ FROM pg_default_acl d JOIN pg_roles r ON r.oid=d.defaclrole WHERE d.defaclnamespace IN (0,'public'::regnamespace) ORDER BY d.defaclrole,d.defaclnamespace,d.defaclobjtype`)).rows;
  stage('owner memberships inventory');i.owner_memberships=(await c.query("SELECT r.rolname::text AS role,g.rolname::text AS grantor,am.admin_option,am.inherit_option,am.set_option FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.roleid JOIN pg_roles g ON g.oid=am.grantor WHERE am.member=(SELECT oid FROM pg_roles WHERE rolname=current_user) ORDER BY role,grantor")).rows;
  stage('public schema owner inventory');i.schema_owner=(await c.query("SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname='public'")).rows[0].owner;
  return i;
 }
+// Only the two exact observed managed DEFAULT ACLs, not arbitrary provider grants.
+// PostgreSQL applies default grants to objects created by the current role, not
+// roles it belongs to. Application objects are never created as cloud_admin.
+const managedDefaults=Object.freeze({S:['SELECT','UPDATE','USAGE'],r:['DELETE','INSERT','MAINTAIN','SELECT','TRUNCATE','UPDATE']});
+function defaultPrivilegesAllowed(rows){
+ if(!Array.isArray(rows))return false;
+ if(rows.length===0)return true;
+ if(rows.length!==2)return false;
+ const seen=new Set();
+ for(const row of rows){
+  const types=managedDefaults[row.object_type];
+  if(!Array.isArray(types)||seen.has(row.object_type)||row.scope!=='public'||row.owner!=='cloud_admin'||row.owner_superuser!==true||!Array.isArray(row.entries)||row.entries.length!==types.length)return false;
+  seen.add(row.object_type);
+  for(let j=0;j<types.length;j++){const x=row.entries[j];if(x?.grantor!=='cloud_admin'||x.grantee!=='neon_superuser'||x.privilege_type!==types[j]||x.is_grantable!==true)return false;}
+ }
+ return seen.has('S')&&seen.has('r');
+}
 function clean(i){
- pristine(i);assert.deepEqual(i.schemas,[]);assert.deepEqual(i.defaults,[]);
+ pristine(i);assert.deepEqual(i.schemas,[]);assert.equal(defaultPrivilegesAllowed(i.defaults),true);
  assert.ok(['pg_database_owner',OWNER].includes(i.schema_owner));
 }
 async function otherSessionCount(c){
@@ -150,12 +170,12 @@ function inventoryReport(i,sessions,boot){
  for(const [k,label] of Object.entries({relations:'public_relations',functions:'public_functions',types:'public_types',roles:'tracker_roles',schemas:'other_schemas',defaults:'default_privileges',owner_memberships:'owner_memberships'})){
   assert.ok(Array.isArray(i[k]));counts[label]=i[k].length;
  }
- return {...counts,other_client_sessions:sessions,public_schema_owner:['pg_database_owner',OWNER].includes(i.schema_owner)?i.schema_owner:'unexpected',bootstrap_role_present:!!boot,bootstrap_role_superuser:boot?.rolsuper===true};
+ return {...counts,default_privileges_allowed:defaultPrivilegesAllowed(i.defaults),other_client_sessions:sessions,public_schema_owner:['pg_database_owner',OWNER].includes(i.schema_owner)?i.schema_owner:'unexpected',bootstrap_role_present:!!boot,bootstrap_role_superuser:boot?.rolsuper===true};
 }
 function inventoryBlockers(report){
  const blockers=[];
  if(report.other_client_sessions!==0)blockers.push('other database client sessions present');
- for(const k of ['public_relations','public_functions','public_types','tracker_roles','other_schemas','default_privileges'])if(report[k]!==0)blockers.push(k+' not empty');
+ for(const k of ['public_relations','public_functions','public_types','tracker_roles','other_schemas','default_privileges'])if(report[k]!==0&&!(k==='default_privileges'&&report.default_privileges_allowed===true))blockers.push(k+' not empty');
  if(report.public_schema_owner==='unexpected')blockers.push('unexpected public schema owner');
  if(!report.bootstrap_role_present||!report.bootstrap_role_superuser)blockers.push('bootstrap superuser not verified');
  return blockers;
@@ -165,11 +185,12 @@ async function defaultPrivilegeDetails(c){
  const rows=(await c.query(`SELECT d.defaclobjtype AS object_type,CASE WHEN d.defaclnamespace=0 THEN 'global' ELSE 'public' END AS scope,
  CASE WHEN pg_get_userbyid(d.defaclrole) IN ('neondb_owner','neon_superuser','cloud_admin','postgres') THEN pg_get_userbyid(d.defaclrole) ELSE 'other' END AS owner,
  CASE WHEN x.grantee=0 THEN 'PUBLIC' WHEN pg_get_userbyid(x.grantee) IN ('neondb_owner','neon_superuser','cloud_admin','postgres') THEN pg_get_userbyid(x.grantee) ELSE 'other' END AS grantee,
- x.privilege_type,x.is_grantable
+ CASE WHEN pg_get_userbyid(x.grantor) IN ('neondb_owner','neon_superuser','cloud_admin','postgres') THEN pg_get_userbyid(x.grantor) ELSE 'other' END AS grantor,
+ (SELECT rolsuper FROM pg_roles WHERE oid=d.defaclrole) AS owner_superuser,x.privilege_type,x.is_grantable
  FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) x WHERE d.defaclnamespace IN (0,'public'::regnamespace) ORDER BY 1,2,3,4,5,6 LIMIT 100`)).rows;
  return rows;
 }
-async function state(c,grantor='postgres'){
+async function state(c,grantor='postgres',expectedDefaults=[]){
  // Required exact matrices and RLS behavior from the reviewed rehearsal; add persistent-only checks.
  await verifyRoles(c);
  const members=(await c.query(`SELECT r.rolname AS role,m.rolname AS member,g.rolname AS grantor,
@@ -205,7 +226,7 @@ async function state(c,grantor='postgres'){
  for(const x of publicAcl){assert.ok([OWNER,...roleNames].includes(x.grantee));assert.ok([OWNER,'tracker_auditor'].includes(x.grantor));assert.equal(x.is_grantable,false)}
  const schema=(await c.query("SELECT nspacl::text AS acl,pg_get_userbyid(nspowner) AS owner,EXISTS(SELECT FROM aclexplode(coalesce(nspacl,acldefault('n',nspowner))) WHERE grantee=0 AND privilege_type='CREATE') AS public_create FROM pg_namespace WHERE nspname='public'")).rows[0];
  assert.equal(schema.public_create,false);
- const inv=await baseline(c);assert.deepEqual(inv.schemas,[]);assert.deepEqual(inv.defaults,[]);
+ const inv=await baseline(c);assert.deepEqual(inv.schemas,[]);assert.equal(defaultPrivilegesAllowed(inv.defaults),true);assert.deepEqual(inv.defaults,expectedDefaults);
  const counts={};for(const t of tableNames){const n=(await c.query('SELECT count(*)::int AS n FROM public.'+t)).rows[0].n;counts[t]=n;assert.equal(n,t==='tracker_release_gate'?1:0)}
  const gate=(await c.query('SELECT * FROM public.tracker_release_gate')).rows;assert.equal(gate.length,1);assert.equal(gate[0].id,1);assert.equal(gate[0].enabled,false);assert.equal(gate[0].draining,true);
  return {inv,members,functions,policies,relations,columns,constraints,schema,counts,gate};
@@ -237,7 +258,7 @@ async function initialize(config,run){
   stage='fictional checks';await c.query('SAVEPOINT fictional_only');await fictional(c);await c.query('ROLLBACK TO SAVEPOINT fictional_only');await c.query('RELEASE SAVEPOINT fictional_only');
   await c.query('REVOKE tracker_auditor FROM neondb_owner GRANTED BY neondb_owner');
   await c.query('SET LOCAL search_path=pg_catalog,public');
-  stage='precommit validation';expected=await state(c,config.release?.bootstrap_grantor||'postgres');
+  stage='precommit validation';expected=await state(c,config.release?.bootstrap_grantor||'postgres',original.defaults);
   assert.equal((await c.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id,tx);
   await noOtherSessions(c);
   if(['precommit-failure','rollback-response-lost'].includes(config.scenario))throw Error('isolated injected precommit interruption');
@@ -260,7 +281,7 @@ async function initialize(config,run){
    await observer.query('BEGIN READ ONLY');
    const i=await baseline(observer);
    if(require('node:util').isDeepStrictEqual(i,original)){clean(i);result.independent_baseline_verified=true;result.observed_state='original_empty_baseline'}
-   else if(result.commit_attempted&&expected){const persisted=await state(observer,config.release?.bootstrap_grantor||'postgres');assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
+   else if(result.commit_attempted&&expected){const persisted=await state(observer,config.release?.bootstrap_grantor||'postgres',original.defaults);assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
    else result.observed_state='unexpected';
    await observer.query('ROLLBACK');
    if(config.scenario==='postcommit-verification-failure'){result.independent_schema_verified=false;result.observed_state='verification_failed';throw Error('isolated observer error')}
@@ -305,7 +326,7 @@ async function readiness(raw){
     if(i){assert.deepEqual(b,prior);assert.equal(g,grantor)}else{prior=b;grantor=g}
    }finally{if(c)await c.end().catch(()=>{})}
   }
-  Object.assign(result,{result:'READ_ONLY_READY',failed_stage:null,independent_inventory_verified:true,read_only_transactions_completed:2,baseline_fingerprint:fingerprint(prior),migration_digest:digest(run),bootstrap_grantor:grantor,public_relations:prior.relations.length,public_functions:prior.functions.length,public_types:prior.types.length,tracker_roles:prior.roles.length,other_schemas:prior.schemas.length,default_privileges:prior.defaults.length,source_hashes:approval.sourceHashes(),checked_at:new Date().toISOString()});
+  Object.assign(result,{result:'READ_ONLY_READY',failed_stage:null,independent_inventory_verified:true,read_only_transactions_completed:2,baseline_fingerprint:fingerprint(prior),migration_digest:digest(run),bootstrap_grantor:grantor,public_relations:prior.relations.length,public_functions:prior.functions.length,public_types:prior.types.length,tracker_roles:prior.roles.length,other_schemas:prior.schemas.length,default_privileges:prior.defaults.length,managed_defaults_preserved:prior.defaults.length===2,source_hashes:approval.sourceHashes(),checked_at:new Date().toISOString()});
  }catch(e){result.result='HOLD';result.diagnostic_code=typeof e?.code==='string'&&/^(?:[0-9A-Z]{5}|ERR_ASSERTION)$/.test(e.code)?e.code:'check_failed'}
  finally{raw='';if(config)config.opts.password=''}
  return result;
@@ -328,4 +349,4 @@ async function liveCLI(){
  finally{raw='';if(opts)opts.password=''}
 }
 if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));process.exitCode=r.result==='LIVE_SCHEMA_ONLY_PASS'?0:1}).catch(()=>{console.log(JSON.stringify(hold('live execution stopped')));process.exitCode=1});
-module.exports={initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers};
+module.exports={initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};

@@ -42,9 +42,23 @@ async function main(){
   prove(await invoke(first,'precommit-failure'),{result:'HOLD',failed_stage:'precommit validation',transaction_attempted:true,commit_attempted:false,explicit_rollback:true,independent_baseline_verified:true,observed_state:'original_empty_baseline'});
   prove(await invoke(first,'rollback-response-lost'),{result:'HOLD',commit_attempted:false,explicit_rollback:false,independent_baseline_verified:true});
   console.log('PASS: precommit interruption and lost rollback acknowledgement independently leave original baseline');
+  // Simulate the exact provider-owned default grants in a disposable fixture, not Neon.
+  psql(first.name,"CREATE ROLE cloud_admin SUPERUSER NOLOGIN; SET ROLE cloud_admin; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, UPDATE, USAGE ON SEQUENCES TO neon_superuser WITH GRANT OPTION; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT DELETE, INSERT, MAINTAIN, SELECT, TRUNCATE, UPDATE ON TABLES TO neon_superuser WITH GRANT OPTION; RESET ROLE;",db);
+  const defaults=()=>psql(first.name,"SELECT pg_get_userbyid(defaclrole),defaclobjtype,defaclacl::text FROM pg_default_acl ORDER BY 1,2;",db);
+  const originalDefaults=defaults();assert.equal(originalDefaults.split('\n').length,2);
+  psql(first.name,"ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;",db);
+  prove(await invoke(first),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
+  psql(first.name,"ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public REVOKE SELECT ON TABLES FROM PUBLIC;",db);
+  psql(first.name,"ALTER DEFAULT PRIVILEGES FOR ROLE cloud_admin IN SCHEMA public GRANT REFERENCES ON TABLES TO neon_superuser WITH GRANT OPTION;",db);
+  prove(await invoke(first),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
+  psql(first.name,"ALTER DEFAULT PRIVILEGES FOR ROLE cloud_admin IN SCHEMA public REVOKE REFERENCES ON TABLES FROM neon_superuser;",db);
+  assert.equal(defaults(),originalDefaults);
+  prove(await invoke(first,'precommit-failure'),{result:'HOLD',failed_stage:'precommit validation',transaction_attempted:true,commit_attempted:false,explicit_rollback:true,independent_baseline_verified:true});
+  assert.equal(defaults(),originalDefaults);
   prove(await invoke(first),{result:'ISOLATED_PASS',transaction_attempted:true,commit_attempted:true,commit_acknowledged:true,independent_schema_verified:true,observed_state:'expected_schema_only',migrations_initialized:12});
   prove(await invoke(first),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
-  console.log('PASS: schema-only commit verified on new read-only connection; dirty baseline rejected');
+  assert.equal(defaults(),originalDefaults);
+  console.log('PASS: exact provider default privileges preserved through rollback and permanent isolated commit; altered defaults and dirty baseline rejected');
   const uncertain=await start();
   prove(await invoke(uncertain,'commit-response-lost'),{result:'HOLD',failed_stage:'commit',commit_attempted:true,commit_acknowledged:false,independent_schema_verified:true,observed_state:'expected_schema_only'});
   prove(await invoke(uncertain),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
