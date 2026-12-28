@@ -1,0 +1,58 @@
+'use strict';
+// Only disposable containers. No published network ports; test clients use private Unix sockets.
+const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {initializeIsolated,digest,LIVE_EXECUTION_ENABLED}=require('./initialization');
+const env={PATH:process.env.PATH,HOME:process.env.HOME};
+const docker=(args,input)=>execFileSync('docker',args,{env,input,timeout:120000,stdio:['pipe','pipe','pipe'],maxBuffer:8*1024*1024});
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const psql=(c,sql,db='postgres')=>docker(['exec','-i',c,'psql','-XAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',db],sql).toString().trim();
+const db='tracker_init_fixture';
+function approval(token){return {scope:'isolated-ci-schema-only',token,digest:digest(),approved:true}}
+async function main(){
+ assert.equal(process.env.GITHUB_ACTIONS,'true');assert.equal(process.env.RUNNER_OS,'Linux');assert.equal(Number(process.versions.node.split('.')[0]),22);assert.equal(LIVE_EXECUTION_ENABLED,false);
+ let r=await initializeIsolated({});assert.equal(r.transaction_attempted,false);assert.equal(r.result,'HOLD');
+ const token=crypto.randomBytes(32).toString('hex');
+ r=await initializeIsolated({socketDir:'ep-example.neon.tech',token,approval:approval(token)});assert.equal(r.transaction_attempted,false);assert.equal(r.result,'HOLD');
+ const denied=execFileSync; // CLI must refuse independent of stdin or runtime credential inputs.
+ assert.throws(()=>denied(process.execPath,[path.join(__dirname,'initialization.js')],{input:'fictional-input',env,stdio:['pipe','pipe','pipe'] }),e=>e.status===1&&String(e.stdout).includes('live execution disabled'));
+ docker(['pull','postgres:18']);const image=docker(['image','inspect','--format','{{.Id}}','postgres:18']).toString().trim();assert.match(image,/^sha256:[a-f0-9]{64}$/);
+ const resources=[];
+ async function start(){
+  const root=fs.mkdtempSync('/tmp/tracker-init-');fs.chmodSync(root,0o700);const socketDir=path.join(root,'sock');fs.mkdirSync(socketDir,{mode:0o777});fs.chmodSync(socketDir,0o777);
+  const name='tracker-initialization-'+crypto.randomBytes(8).toString('hex'),token=crypto.randomBytes(32).toString('hex');
+  const resource={root,name,socketDir,token,started:false};resources.push(resource);
+  docker(['run','-d','--network','none','--name',name,'--mount','type=bind,source='+socketDir+',target=/var/run/postgresql','-e','POSTGRES_HOST_AUTH_METHOD=trust',image]);resource.started=true;
+  assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',name]).toString().trim(),'none');
+  let ready=false;for(let i=0;i<60;i++){try{const v=psql(name,'SHOW server_version_num;');if(/^18\d{4}$/.test(v)&&fs.lstatSync(path.join(socketDir,'.s.PGSQL.5432')).isSocket()){await pause(500);if(/^18\d{4}$/.test(psql(name,'SHOW server_version_num;'))){ready=true;break}}}catch{}await pause(1000)}
+  assert.equal(ready,true);
+  psql(name,"CREATE ROLE neon_superuser NOLOGIN; CREATE ROLE neondb_owner LOGIN NOSUPERUSER CREATEROLE BYPASSRLS; GRANT neon_superuser TO neondb_owner; CREATE DATABASE "+db+" OWNER neondb_owner;");
+  psql(name,"ALTER DATABASE "+db+" SET tracker.fixture_token TO '"+token+"';");
+  return resource;
+ }
+ const invoke=(x,scenario='normal',override={})=>initializeIsolated({socketDir:x.socketDir,token:x.token,approval:approval(x.token),scenario,...override});
+ function prove(r,expect){for(const [k,v] of Object.entries(expect))assert.equal(r[k],v,k+' '+JSON.stringify(r));assert.equal(r.permanent_initialization_authorized,false)}
+ try{
+  const first=await start();
+  prove(await invoke(first,'normal',{approval:{...approval(first.token),approved:false}}),{result:'HOLD',transaction_attempted:false,commit_attempted:false});
+  prove(await invoke(first,'normal',{approval:{...approval(first.token),digest:'0'.repeat(64)}}),{result:'HOLD',transaction_attempted:false,commit_attempted:false});
+  const fake=crypto.randomBytes(32).toString('hex');
+  prove(await invoke(first,'normal',{token:fake,approval:approval(fake)}),{result:'HOLD',failed_stage:'connect',transaction_attempted:false,commit_attempted:false});
+  console.log('PASS: CLI HOLD, wrong socket, unapproved scope, wrong migration digest and wrong fixture identity');
+  prove(await invoke(first,'precommit-failure'),{result:'HOLD',failed_stage:'precommit validation',transaction_attempted:true,commit_attempted:false,explicit_rollback:true,independent_baseline_verified:true,observed_state:'original_empty_baseline'});
+  prove(await invoke(first,'rollback-response-lost'),{result:'HOLD',commit_attempted:false,explicit_rollback:false,independent_baseline_verified:true});
+  console.log('PASS: precommit interruption and lost rollback acknowledgement independently leave original baseline');
+  prove(await invoke(first),{result:'ISOLATED_PASS',transaction_attempted:true,commit_attempted:true,commit_acknowledged:true,independent_schema_verified:true,observed_state:'expected_schema_only',migrations_initialized:12});
+  prove(await invoke(first),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
+  console.log('PASS: schema-only commit verified on new read-only connection; dirty baseline rejected');
+  const uncertain=await start();
+  prove(await invoke(uncertain,'commit-response-lost'),{result:'HOLD',failed_stage:'commit',commit_attempted:true,commit_acknowledged:false,independent_schema_verified:true,observed_state:'expected_schema_only'});
+  prove(await invoke(uncertain),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
+  console.log('PASS: lost commit acknowledgement holds despite verified schema; repeat refused');
+  const mismatch=await start();
+  prove(await invoke(mismatch,'postcommit-verification-failure'),{result:'HOLD',failed_stage:'independent observation',commit_attempted:true,commit_acknowledged:true,independent_schema_verified:false,observed_state:'verification_failed'});
+  prove(await invoke(mismatch),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
+  console.log('PASS: postcommit observer failure holds; repeat refused');
+ }finally{for(const x of resources.reverse()){try{if(x.started)docker(['rm','-f','-v',x.name])}catch{process.exitCode=1}fs.rmSync(x.root,{recursive:true,force:true})}}
+}
+main().catch(e=>{console.error('Isolated initializer acceptance HOLD: '+(e.code==='ERR_ASSERTION'?e.message:'fixture setup or execution failure'));process.exitCode=1});

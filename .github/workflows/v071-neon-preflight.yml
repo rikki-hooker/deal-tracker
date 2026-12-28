@@ -38,3 +38,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Isolated PostgreSQL 18 encrypted recovery and role cleanup
         run: node v071/pg18-recovery-test.js
+
+      - name: Isolated initializer commit control and independent observation
+        run: node v071/initialization-isolated-test.js
