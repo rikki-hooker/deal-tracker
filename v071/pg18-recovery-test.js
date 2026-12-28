@@ -18,7 +18,7 @@ const fixture=`INSERT INTO transaction_records(account_id,deal_id,field_values)
  FROM (VALUES(910001,920001),(910002,920002)) x(a,d);
  INSERT INTO transaction_access VALUES(910001,920001,930001,940001,true);`;
 const access=`SET ROLE tracker_runtime;
- SET tracker.account='910001'; SET tracker.user='930001'; SET tracker.person='940001';
+ SELECT set_config('tracker.account','910001',false),set_config('tracker.user','930001',false),set_config('tracker.person','940001',false);
  DO $$ BEGIN
  IF (SELECT count(*) FROM transaction_records)<>1 THEN RAISE EXCEPTION 'visibility'; END IF;
  UPDATE transaction_records SET field_values=jsonb_set(field_values,'{fictional_0}','true'),revision=revision+1 WHERE deal_id=920002;
@@ -26,7 +26,7 @@ const access=`SET ROLE tracker_runtime;
  UPDATE transaction_records SET field_values=jsonb_set(field_values,'{fictional_0}','true'),revision=revision+1 WHERE deal_id=920001;
  IF NOT FOUND OR (SELECT count(*) FROM transaction_audit WHERE field_id='fictional_0' AND revision=1 AND old_value='false'::jsonb AND new_value='true'::jsonb)<>1 THEN RAISE EXCEPTION 'audit'; END IF;
  END $$;
- SET tracker.user='930099';
+ SELECT set_config('tracker.user','930099',false);
  DO $$ BEGIN IF EXISTS(SELECT FROM transaction_records) OR EXISTS(SELECT FROM transaction_audit) THEN RAISE EXCEPTION 'unknown actor'; END IF; END $$;
  RESET ROLE;`;
 function check(c,empty){
@@ -105,7 +105,7 @@ async function main(){
   a.equal(sql(target,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace;"),'0');
   run(['exec','-i',target,'pg_restore','-U','postgres','-d',db,'--exit-on-error','--single-transaction'],restored.dump);
   const actual=check(target,false);a.deepEqual(actual,baseline);
-  sql(target,`BEGIN; SET ROLE tracker_runtime; SET tracker.account='910001';SET tracker.user='930001';SET tracker.person='940001';
+  sql(target,`BEGIN; SET ROLE tracker_runtime; SELECT set_config('tracker.account','910001',true),set_config('tracker.user','930001',true),set_config('tracker.person','940001',true);
   DO $$ BEGIN IF (SELECT count(*) FROM transaction_records)<>1 OR (SELECT count(*) FROM transaction_audit)<>1 THEN RAISE EXCEPTION 'restore visibility';END IF;
   UPDATE transaction_records SET field_values=jsonb_set(field_values,'{fictional_1}','true'),revision=revision+1 WHERE deal_id=920002;IF FOUND THEN RAISE EXCEPTION 'cross account';END IF;
   UPDATE transaction_records SET field_values=jsonb_set(field_values,'{fictional_1}','true'),revision=revision+1 WHERE deal_id=920001;
