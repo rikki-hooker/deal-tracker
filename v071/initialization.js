@@ -345,10 +345,17 @@ async function liveCLI(){
   stage='unexpected PG environment';assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
   stage='pinned migrations or reviewed release';const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
   stage='reviewed checkout';approval.verifyCheckout(r);
+  stage='existing attempt receipt';approval.assertUnusedReceipt(r.approval_id);
   stage='private stdin read';for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
-  stage='direct connection validation';opts=approval.directOptions(raw);raw='';
+  stage='direct connection validation';opts=approval.directOptions(raw);
+  // Fresh independent read-only snapshots are required before the write receipt.
+  // The original baseline and migration binding are never replaced by the fresh result.
+  stage='fresh read-only baseline verification';const proof=await readiness(raw);raw='';
+  if(proof.result!=='READ_ONLY_READY')return {...hold(stage),readiness_failed_stage:proof.failed_stage,diagnostic_code:proof.diagnostic_code||'check_failed'};
+  approval.assertReadinessMatches(proof,r);
+  stage='release expiry or source recheck';approval.validateRelease(r,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
   stage='one-attempt receipt';approval.privateAttempt(r.approval_id);
-  invoked=true;return await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);
+  invoked=true;const result=await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);return {...result,fresh_read_only_baseline_verified:true};
  }catch(e){
   if(invoked)return {...hold('initializer response unavailable; do not retry'),transaction_attempted:null,commit_attempted:null,manual_review_required:true};
   return {...hold(stage),diagnostic_code:typeof e?.code==='string'&&/^[A-Z_0-9]{1,32}$/.test(e.code)?e.code:'check_failed'};

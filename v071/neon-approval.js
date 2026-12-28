@@ -52,12 +52,30 @@ function directOptions(raw){
 function assertPrivateStdin(stream=process.stdin,stat=fs.fstatSync(0)){
  assert.notEqual(stream.isTTY,true);assert.ok(stat.isFIFO()||stat.isSocket());
 }
+function receiptDir(){return path.join(require('node:os').homedir(),'.deal-tracker-neon-attempts')}
+function validateReceiptDir(dir){
+ const s=fs.lstatSync(dir);assert.ok(s.isDirectory()&&!s.isSymbolicLink());assert.equal(s.uid,process.getuid());assert.equal(s.mode&0o777,0o700);
+}
+// Read-only check before requesting credentials or opening a connection.
+// Still use exclusive creation later, so concurrent attempts cannot both proceed.
+function assertUnusedReceipt(id,dir=receiptDir()){
+ assert.ok(hex(id));
+ try{validateReceiptDir(dir)}catch(e){if(e.code==='ENOENT')return;throw e}
+ try{fs.lstatSync(path.join(dir,id+'.attempt'))}catch(e){if(e.code==='ENOENT')return;throw e}
+ assert.fail('attempt receipt already exists');
+}
+function assertReadinessMatches(result,release){
+ assert.equal(result.result,'READ_ONLY_READY');assert.equal(result.transaction_attempted,false);
+ assert.equal(result.independent_inventory_verified,true);assert.equal(result.read_only_transactions_completed,2);
+ for(const k of ['baseline_fingerprint','migration_digest','bootstrap_grantor'])assert.equal(result[k],release[k]);
+ assert.deepEqual(result.source_hashes,release.source_hashes);
+}
 function privateAttempt(id){
  // One local attempt per approval; never recreate or delete a receipt on failure.
- const dir=path.join(require('node:os').homedir(),'.deal-tracker-neon-attempts');
+ assert.ok(hex(id));const dir=receiptDir();
  try{fs.mkdirSync(dir,{mode:0o700})}catch(e){if(e.code!=='EEXIST')throw e}
- const s=fs.lstatSync(dir);assert.ok(s.isDirectory()&&!s.isSymbolicLink());assert.equal(s.uid,process.getuid());assert.equal(s.mode&0o777,0o700);
+ validateReceiptDir(dir);
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,assertUnusedReceipt,assertReadinessMatches,privateAttempt};

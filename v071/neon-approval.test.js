@@ -91,3 +91,14 @@ test('real spawned private stdin pipe accepted; TTY, regular file and character 
  assert.doesNotThrow(()=>A.assertPrivateStdin({isTTY:undefined},fake(true,false)));
  assert.doesNotThrow(()=>A.assertPrivateStdin({isTTY:false},fake(false,true)));
 });
+
+test('fresh independent baseline proof binds the original release and cannot replace it',()=>{
+ const r={...good,bootstrap_grantor:'cloud_admin'};
+ const p={result:'READ_ONLY_READY',transaction_attempted:false,independent_inventory_verified:true,read_only_transactions_completed:2,baseline_fingerprint:r.baseline_fingerprint,migration_digest:r.migration_digest,bootstrap_grantor:r.bootstrap_grantor,source_hashes:r.source_hashes};
+ A.assertReadinessMatches(p,r);
+ for(const change of [{result:'HOLD'},{transaction_attempted:true},{independent_inventory_verified:false},{read_only_transactions_completed:1},{baseline_fingerprint:'0'.repeat(64)},{migration_digest:'0'.repeat(64)},{bootstrap_grantor:'postgres'},{source_hashes:{}}]) assert.throws(()=>A.assertReadinessMatches({...p,...change},r));
+});
+test('receipt precheck refuses previous receipt and unsafe directory without modifying it',()=>{
+ const fs=require('node:fs'),os=require('node:os');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tracker-receipt-'));
+ try{fs.chmodSync(dir,0o700);A.assertUnusedReceipt(h,dir);const receipt=path.join(dir,h+'.attempt');fs.writeFileSync(receipt,'fixture');assert.throws(()=>A.assertUnusedReceipt(h,dir));assert.equal(fs.readFileSync(receipt,'utf8'),'fixture');fs.chmodSync(dir,0o755);assert.throws(()=>A.assertUnusedReceipt(h,dir));}finally{fs.rmSync(dir,{recursive:true,force:true})}
+});

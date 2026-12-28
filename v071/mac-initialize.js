@@ -8,12 +8,14 @@ const copy=()=>execFileSync('/usr/bin/pbpaste',[],{encoding:'utf8',maxBuffer:409
 async function main(){
  if(!I.LIVE_EXECUTION_ENABLED||!A.RELEASE)return stop('live execution disabled; separate reviewed activation required');
  if(process.platform!=='darwin'||process.env.GITHUB_ACTIONS!==undefined||Number(process.versions.node.split('.')[0])!==22||process.argv.length!==2||!process.stdin.isTTY)return stop('Mac Node 22 interactive prerequisite');
- let r,raw='',launched=false;
+ let r,raw='',launched=false,stage='release validity';
  try{
+  if(Date.now()>=A.RELEASE.expires_at)return stop('release expired; request reviewed renewal');
   r=A.validateRelease(A.RELEASE,{digest:I.digest(),hashes:A.sourceHashes(),approvalId:A.RELEASE.approval_id});
-  A.verifyCheckout(r);
-  require.resolve('pg');
- }catch{return stop('reviewed release, source, dependency or expiry prerequisite')}
+  stage='reviewed checkout';A.verifyCheckout(r);
+  stage='existing attempt receipt';A.assertUnusedReceipt(r.approval_id);
+  stage='locked dependency prerequisite';require.resolve('pg');
+ }catch{return stop(stage)}
  try{
   clear();
   console.log('SCHEMA ONLY: no customer data or production connection. Copy the NEW direct Neon connection string with pooling OFF. Do not paste. Waiting up to 2 minutes.');
@@ -31,7 +33,7 @@ async function main(){
   if(!result||!['HOLD','LIVE_SCHEMA_ONLY_PASS'].includes(result.result))return stop('unrecognized initializer response; do not retry',true);
   // Only reviewed result fields, never stderr or arbitrary exception messages.
   const safe={};
-  for(const k of ['result','failed_stage','diagnostic_code','diagnostic_line','transaction_attempted','commit_attempted','commit_acknowledged','explicit_rollback','independent_baseline_verified','independent_schema_verified','observed_state','migrations_initialized','permanent_initialization_authorized','manual_review_required']){
+  for(const k of ['result','failed_stage','diagnostic_code','diagnostic_line','transaction_attempted','commit_attempted','commit_acknowledged','explicit_rollback','independent_baseline_verified','independent_schema_verified','observed_state','migrations_initialized','permanent_initialization_authorized','manual_review_required','fresh_read_only_baseline_verified','readiness_failed_stage']){
    const v=result[k];if(v===null||typeof v==='boolean'||typeof v==='number'||(typeof v==='string'&&/^[a-zA-Z0-9_; ,.-]{1,130}$/.test(v)))safe[k]=v;
   }
   console.log(JSON.stringify(safe,null,2));process.exitCode=child.status;
