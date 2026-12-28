@@ -47,6 +47,11 @@ function directOptions(raw){
  assert.equal(opts.host,TARGET.host);
  return opts;
 }
+// Node's non-TTY pipe often has isTTY === undefined, not false. Require a
+// real pipe/socket, not an interactive terminal or a regular input file.
+function assertPrivateStdin(stream=process.stdin,stat=fs.fstatSync(0)){
+ assert.notEqual(stream.isTTY,true);assert.ok(stat.isFIFO()||stat.isSocket());
+}
 function privateAttempt(id){
  // One local attempt per approval; never recreate or delete a receipt on failure.
  const dir=path.join(require('node:os').homedir(),'.deal-tracker-neon-attempts');
@@ -55,4 +60,4 @@ function privateAttempt(id){
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,directInputProblem,directOptions,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,privateAttempt};

@@ -336,18 +336,23 @@ async function liveCLI(){
  // This condition is evaluated before stdin, dependency loading for a connection,
  // local receipt creation, or network activity. Never accept an approval via stdin.
  if(!LIVE_EXECUTION_ENABLED||!approval.RELEASE)return hold('live execution disabled; separate reviewed activation and explicit user approval required');
- let raw='',opts;
+ let raw='',opts,invoked=false,stage='local Mac or isolation prerequisite';
  try{
   assert.equal(process.platform,'darwin');assert.equal(process.env.GITHUB_ACTIONS,undefined);
-  assert.equal(Number(process.versions.node.split('.')[0]),22);assert.equal(process.stdin.isTTY,false);
-  assert.equal(process.argv.length,4);assert.equal(process.argv[2],'--approval');
-  assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
-  const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
-  approval.verifyCheckout(r);
-  for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
-  opts=approval.directOptions(raw);raw='';approval.privateAttempt(r.approval_id);
-  return await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);
- }catch{return hold('authorization, source, or live prerequisite')}
+  assert.equal(Number(process.versions.node.split('.')[0]),22);
+  stage='private stdin transport';approval.assertPrivateStdin();
+  stage='approval argument';assert.equal(process.argv.length,4);assert.equal(process.argv[2],'--approval');
+  stage='unexpected PG environment';assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
+  stage='pinned migrations or reviewed release';const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
+  stage='reviewed checkout';approval.verifyCheckout(r);
+  stage='private stdin read';for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
+  stage='direct connection validation';opts=approval.directOptions(raw);raw='';
+  stage='one-attempt receipt';approval.privateAttempt(r.approval_id);
+  invoked=true;return await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);
+ }catch(e){
+  if(invoked)return {...hold('initializer response unavailable; do not retry'),transaction_attempted:null,commit_attempted:null,manual_review_required:true};
+  return {...hold(stage),diagnostic_code:typeof e?.code==='string'&&/^[A-Z_0-9]{1,32}$/.test(e.code)?e.code:'check_failed'};
+ }
  finally{raw='';if(opts)opts.password=''}
 }
 if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));process.exitCode=r.result==='LIVE_SCHEMA_ONLY_PASS'?0:1}).catch(()=>{console.log(JSON.stringify(hold('live execution stopped')));process.exitCode=1});

@@ -31,7 +31,7 @@ async function main(){
   if(!result||!['HOLD','LIVE_SCHEMA_ONLY_PASS'].includes(result.result))return stop('unrecognized initializer response; do not retry',true);
   // Only reviewed result fields, never stderr or arbitrary exception messages.
   const safe={};
-  for(const k of ['result','failed_stage','diagnostic_code','diagnostic_line','transaction_attempted','commit_attempted','commit_acknowledged','explicit_rollback','independent_baseline_verified','independent_schema_verified','observed_state','migrations_initialized','permanent_initialization_authorized']){
+  for(const k of ['result','failed_stage','diagnostic_code','diagnostic_line','transaction_attempted','commit_attempted','commit_acknowledged','explicit_rollback','independent_baseline_verified','independent_schema_verified','observed_state','migrations_initialized','permanent_initialization_authorized','manual_review_required']){
    const v=result[k];if(v===null||typeof v==='boolean'||typeof v==='number'||(typeof v==='string'&&/^[a-zA-Z0-9_; ,.-]{1,130}$/.test(v)))safe[k]=v;
   }
   console.log(JSON.stringify(safe,null,2));process.exitCode=child.status;

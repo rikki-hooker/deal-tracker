@@ -80,3 +80,14 @@ test('checkout proof rejects locally altered approval and candidate source misma
   assert.throws(()=>A.verifyCheckout({...r,source_hashes:{'initialization.js':'0'.repeat(64)}},root));
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+test('real spawned private stdin pipe accepted; TTY, regular file and character device rejected',()=>{
+ const script="require('./v071/neon-approval').assertPrivateStdin();process.stdin.resume();process.stdin.on('end',()=>console.log('PIPE_OK'))";
+ const child=spawnSync(process.execPath,['-e',script],{cwd:path.resolve(__dirname,'..'),input:'fictional-input',encoding:'utf8',stdio:['pipe','pipe','pipe']});
+ assert.equal(child.status,0);assert.equal(child.stdout.trim(),'PIPE_OK');assert.equal(child.stdout.includes('fictional-input'),false);
+ const fake=(fifo,socket)=>({isFIFO:()=>fifo,isSocket:()=>socket});
+ assert.throws(()=>A.assertPrivateStdin({isTTY:true},fake(true,false)));
+ assert.throws(()=>A.assertPrivateStdin({isTTY:undefined},fake(false,false)));
+ assert.doesNotThrow(()=>A.assertPrivateStdin({isTTY:undefined},fake(true,false)));
+ assert.doesNotThrow(()=>A.assertPrivateStdin({isTTY:false},fake(false,true)));
+});
