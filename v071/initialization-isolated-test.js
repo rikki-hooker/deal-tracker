@@ -53,6 +53,21 @@ async function main(){
   prove(await invoke(mismatch,'postcommit-verification-failure'),{result:'HOLD',failed_stage:'independent observation',commit_attempted:true,commit_acknowledged:true,independent_schema_verified:false,observed_state:'verification_failed'});
   prove(await invoke(mismatch),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
   console.log('PASS: postcommit observer failure holds; repeat refused');
- }finally{for(const x of resources.reverse()){try{if(x.started)docker(['rm','-f','-v',x.name])}catch{process.exitCode=1}fs.rmSync(x.root,{recursive:true,force:true})}}
+ }finally{
+  let cleanupOK=true;
+  for(const x of resources.reverse()){
+   // The socket mount is inside a runner-owned 0700 directory; PostgreSQL changes
+   // its child permissions to the container UID. Stop cleanly and allow the
+   // runner to unlink any remaining socket/lock files, never touch other paths.
+   if(x.started){
+    try{docker(['exec','-u','0',x.name,'chmod','0777','/var/run/postgresql'])}catch{cleanupOK=false}
+    try{docker(['stop','--time','10',x.name])}catch{cleanupOK=false}
+    try{docker(['rm','-f','-v',x.name])}catch{cleanupOK=false}
+   }
+   try{fs.rmSync(x.root,{recursive:true,force:true});assert.equal(fs.existsSync(x.root),false)}catch{cleanupOK=false}
+  }
+  assert.equal(cleanupOK,true,'disposable fixture cleanup');
+  console.log('PASS: all temporary initializer containers and private socket directories removed');
+ }
 }
-main().catch(e=>{console.error('Isolated initializer acceptance HOLD: '+(e.code==='ERR_ASSERTION'?e.message:'fixture setup or execution failure'));process.exitCode=1});
+main().catch(e=>{console.error('Isolated initializer acceptance HOLD: '+(e.code==='ERR_ASSERTION'?e.message:'fixture setup or execution failure ('+(typeof e.code==='string'&&/^[A-Z_0-9]+$/.test(e.code)?e.code:'unknown')+')'));process.exitCode=1});
