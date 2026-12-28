@@ -10,7 +10,7 @@ const db='tracker_fictional_recovery';
 const owner='neondb_owner';
 const env={PATH:process.env.PATH,HOME:process.env.HOME};
 const run=(args,input)=>execFileSync('docker',args,{env,input,timeout:120000,maxBuffer:32*1024*1024,stdio:['pipe','pipe','pipe']});
-const sql=(c,s,user='postgres',database=db)=>run(['exec','-i',c,'psql','-XAt','-v','ON_ERROR_STOP=1','-U',user,'-d',database],s).toString().trim();
+const sql=(c,s,user='postgres',database=db)=>run(['exec','-i',c,'psql','-XAt','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-U',user,'-d',database],s).toString().trim();
 const rows=(c,s,user)=>JSON.parse(sql(c,s,user));
 const groups=roles.map(r=>"'"+r+"'").join(',');
 const fixture=`INSERT INTO transaction_records(account_id,deal_id,field_values)
@@ -113,6 +113,6 @@ async function main(){
   RESET ROLE;ROLLBACK;`);
   a.deepEqual(check(target,false),baseline);a.deepEqual(check(source,false),baseline);
   console.log('PASS: two network-isolated PG18 clusters, 12 pinned migrations, schema-only baseline, membership cleanup, authenticated encrypted backup, independent restore, full ACL/data parity and restored RLS/audit. No Neon contacted.');
- }catch(e){console.error('HOLD at '+stage);throw e}finally{for(const c of containers.reverse()){try{run(['rm','-f','-v',c])}catch{process.exitCode=1}}fs.rmSync(dir,{force:true,recursive:true})}
+ }catch(e){console.error('HOLD at '+stage);if(e.stderr)console.error(String(e.stderr).split('\n').filter(x=>/^(ERROR|DETAIL|HINT):/.test(x)).join('\n'));else if(e.code==='ERR_ASSERTION')console.error(String(e.message).slice(0,2500));throw e}finally{for(const c of containers.reverse()){try{run(['rm','-f','-v',c])}catch{process.exitCode=1}}fs.rmSync(dir,{force:true,recursive:true})}
 }
 main().catch(()=>{console.error('PG18 recovery test failed; no external database attempted.');process.exitCode=1});
