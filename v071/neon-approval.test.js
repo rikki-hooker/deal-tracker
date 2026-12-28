@@ -24,3 +24,13 @@ test('readiness refuses CI or non-Mac without connection',async()=>{
  const {readiness}=require('./initialization');
  if(process.platform!=='darwin'||process.env.GITHUB_ACTIONS){const r=await readiness('fictional-secret');assert.equal(r.result,'HOLD');assert.equal(r.permanent_initialization_authorized,false);assert.equal(r.transaction_attempted,false)}
 });
+test('safe clipboard diagnostics distinguish empty, non-URI, pooled and masked input',()=>{
+ const v='postgresql://neondb_owner:fictional@'+A.TARGET.host+'/neondb?sslmode=require&channel_binding=require';
+ assert.equal(A.directInputProblem(v),null);
+ assert.equal(A.directInputProblem(''), 'clipboard empty; copy the direct connection string');
+ assert.equal(A.directInputProblem('not-a-uri'), 'clipboard is not a bare PostgreSQL connection string');
+ assert.equal(A.directInputProblem(v.replace('.c-18.','-pooler.c-18.')),'direct endpoint mismatch (check pooling and project)');
+ assert.equal(A.directInputProblem(v.replace('fictional','****')),'missing or masked password');
+ assert.equal(A.directInputProblem(v.replace('fictional','%2A%2A')),'missing or masked password');
+ assert.equal(A.directInputProblem(v.replace('sslmode=require','sslmode=disable')),'unsupported or duplicate connection options');
+});

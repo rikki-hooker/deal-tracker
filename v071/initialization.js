@@ -250,10 +250,13 @@ async function readiness(raw){
  const result={result:'HOLD',failed_stage:'local prerequisites',permanent_initialization_authorized:false,transaction_attempted:false};
  let config,run,prior,pid,grantor;
  try{
-  assert.equal(process.platform,'darwin');assert.equal(process.env.GITHUB_ACTIONS,undefined);
-  assert.equal(Number(process.versions.node.split('.')[0]),22);
-  assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
-  run=prepare(); config={mode:'neon',opts:approval.directOptions(raw)};raw='';
+  result.failed_stage='macOS prerequisite';assert.equal(process.platform,'darwin');
+  result.failed_stage='isolated local environment required';assert.equal(process.env.GITHUB_ACTIONS,undefined);
+  result.failed_stage='Node 22 prerequisite';assert.equal(Number(process.versions.node.split('.')[0]),22);
+  result.failed_stage='unexpected PG environment variables';assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
+  result.failed_stage='reviewed migration source hash mismatch';run=prepare();
+  result.failed_stage=approval.directInputProblem(raw);if(result.failed_stage)return result;
+  result.failed_stage='validated connection options';config={mode:'neon',opts:approval.directOptions(raw)};raw='';
   for(let i=0;i<2;i++){
    let c;
    try{

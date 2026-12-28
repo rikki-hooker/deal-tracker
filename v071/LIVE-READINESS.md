@@ -7,7 +7,7 @@ From the existing V0.7.1 source directory on the Mac, after CI passes:
 
     git pull --ff-only && node v071/mac-readiness.js
 
-When prompted, open the existing testing Neon project, click Connect, turn pooling OFF and copy the **new** direct connection string. Do not paste it into Terminal or chat. The launcher waits 30 seconds, reads and clears the clipboard, passes the URL privately through stdin, and outputs sanitized checks only. Share only the JSON result. No secrets in source, command line, screenshots, or logs.
+When prompted, open the existing testing Neon project, click Connect, turn pooling OFF and copy the **new** direct connection string. Do not paste it into Terminal or chat. The launcher first clears any stale clipboard content, waits up to two minutes for a new copy, clears the clipboard again, passes the URL privately through stdin, and outputs sanitized checks only. A rejected clipboard reports only a fixed diagnostic category, never the URL. Share only the JSON result. No secrets in source, command line, screenshots, or logs.
 
 The probe enforces Node 22, exact host, database and owner, certificate validation, PostgreSQL 18, expected owner privileges, no other client sessions, and two independent read-only repeatable-read inventory snapshots. It checks zero public relations, functions, types, tracker roles, other schemas and default ACLs. The baseline fingerprint binds catalog state, not customer data. The migration digest binds all twelve reviewed migrations. A HOLD is not permission to retry initialization or delete objects.
 

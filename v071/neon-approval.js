@@ -20,8 +20,15 @@ function validateRelease(r,{digest,hashes,now=Date.now(),approvalId}){
  assert.deepEqual(r.attestations,{free_plan:true,no_connected_vercel_projects:true,auth_disabled:true,data_api_disabled:true,rotated_credential:true,recovery_verified:true,fictional_only:true});
  return r;
 }
+// Only fixed diagnostic labels; never return clipboard values or exception text.
+function directInputProblem(raw){
+ if(typeof raw==='string'&&!raw.trim())return 'clipboard empty; copy the direct connection string';
+ const problem=require('./rehearsal').inputProblem(raw);if(problem)return problem;
+ try{const opts=require('./preflight').connectionOptions(raw);if(/^\*+$/.test(opts.password))return 'missing or masked password';if(opts.host!==TARGET.host)return 'direct endpoint mismatch (check pooling and project)'}catch{return 'connection options rejected'}
+ return null;
+}
 function directOptions(raw){
- assert.equal(typeof raw,'string');assert.ok(raw.length<=4096);
+ assert.equal(directInputProblem(raw),null);
  const opts=require('./preflight').connectionOptions(raw);
  assert.equal(opts.host,TARGET.host);
  return opts;
@@ -34,4 +41,4 @@ function privateAttempt(id){
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,directOptions,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,directInputProblem,directOptions,privateAttempt};
