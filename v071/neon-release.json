@@ -1,1 +1,39 @@
-null
+{
+  "scope": "isolated-fictional-neon-schema-only",
+  "target": {
+    "project": "purple-sound-48266083",
+    "branch": "br-patient-queen-bm56w2wy",
+    "host": "ep-polished-forest-bmt7a13f.c-18.us-east-1.aws.neon.tech",
+    "database": "neondb",
+    "owner": "neondb_owner"
+  },
+  "approval_id": "8ca29e2ed5868c0b34c860df7623101e565e9cda44e7f7fc397bb58b62b93df1",
+  "explicit_user_approval": true,
+  "migration_digest": "b03d9961302538d7d5edb8d75559ffa085f8fb262900783e5baf3f8ac2809215",
+  "baseline_fingerprint": "bf4a798c67ae7205acc226837301523e06430b8bd49c3ca6f75887b028c1b5db",
+  "bootstrap_grantor": "cloud_admin",
+  "reviewed_commit": "6e5c1033cd60906c46f1e86649418d7a2e9b2795",
+  "source_hashes": {
+    "initialization.js": "daead9303b3a5e6ced92af11da90c320af8175630d497f1a1a0c8488a3ea170d",
+    "neon-approval.js": "3199c90d13ec3a44e83c0f55fb2fa1c437db5ac2b8fb1225a62bccce2e13f3de",
+    "preflight.js": "e824dd68d2708aa1d0e5eb34513a0d9535cb16b1406f721b046556603b4efe32",
+    "rehearsal.js": "87710612af7b3def3ddf99db7cfe30d83cc8a6da9bb2ac94d72af50af7a14deb",
+    "readiness.js": "75c6d47880ae25de114c92afbd28e89eda9357e07d0104d3b61992e601cfbf42",
+    "mac-readiness.js": "64eb82cf2e5b2018830bfe98426a4c1ecdde90faa384beb91a6c17ff664ec945",
+    "mac-initialize.js": "890492c7c40b1e3833b4a7825a872dcb80cf8d4655a7995c26d173d3e398f0eb",
+    "../package-lock.json": "7c75e379b36f63ab23ec22a3e5fb3384030c71e596f73c0c237451a1dc8c7c4d"
+  },
+  "issued_at": 1798440920832,
+  "expires_at": 1798462520832,
+  "attestations": {
+    "free_plan": true,
+    "no_connected_vercel_projects": true,
+    "auth_disabled": true,
+    "data_api_disabled": true,
+    "rotated_credential": true,
+    "recovery_verified": true,
+    "fictional_only": true
+  },
+  "readiness_checked_at": "2026-12-28T06:44:14.055Z",
+  "reviewed_ci_run": 52243233610
+}
