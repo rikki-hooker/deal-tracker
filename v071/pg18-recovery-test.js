@@ -113,6 +113,6 @@ async function main(){
   RESET ROLE;ROLLBACK;`);
   a.deepEqual(check(target,false),baseline);a.deepEqual(check(source,false),baseline);
   console.log('PASS: two network-isolated PG18 clusters, 12 pinned migrations, schema-only baseline, membership cleanup, authenticated encrypted backup, independent restore, full ACL/data parity and restored RLS/audit. No Neon contacted.');
- }catch(e){console.error('HOLD at '+stage);if(e.stderr)console.error(String(e.stderr).split('\n').filter(x=>/^(ERROR|DETAIL|HINT):/.test(x)).join('\n'));else if(e.code==='ERR_ASSERTION')console.error(String(e.message).slice(0,2500));throw e}finally{for(const c of containers.reverse()){try{run(['rm','-f','-v',c])}catch{process.exitCode=1}}fs.rmSync(dir,{force:true,recursive:true})}
+ }catch(e){console.error('HOLD at '+stage);if(e.stderr?.length)console.error(String(e.stderr).split('\n').filter(x=>/^(ERROR|DETAIL|HINT|psql:)/.test(x)).join('\n'));else console.error(String(e.stack||e.message||e.name).slice(0,2500));throw e}finally{for(const c of containers.reverse()){try{run(['rm','-f','-v',c])}catch{process.exitCode=1}}fs.rmSync(dir,{force:true,recursive:true})}
 }
 main().catch(()=>{console.error('PG18 recovery test failed; no external database attempted.');process.exitCode=1});
