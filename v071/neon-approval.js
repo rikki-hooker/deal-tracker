@@ -7,7 +7,7 @@ const RELEASE=require('./neon-release.json');
 const scope='isolated-fictional-neon-schema-only';
 const sha=x=>crypto.createHash('sha256').update(x).digest('hex');
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-function sourceHashes(){return Object.fromEntries(['initialization.js','neon-approval.js','preflight.js','rehearsal.js','readiness.js','mac-readiness.js','../package-lock.json'].map(p=>[p,sha(fs.readFileSync(path.join(__dirname,p)))]))}
+function sourceHashes(){return Object.fromEntries(['initialization.js','neon-approval.js','preflight.js','rehearsal.js','readiness.js','mac-readiness.js','mac-initialize.js','../package-lock.json'].map(p=>[p,sha(fs.readFileSync(path.join(__dirname,p)))]))}
 function validateRelease(r,{digest,hashes,now=Date.now(),approvalId}){
  assert.ok(r&&typeof r==='object');assert.equal(r.scope,scope);assert.deepEqual(r.target,TARGET);
  assert.ok(hex(r.approval_id));assert.equal(r.approval_id,approvalId);assert.equal(r.explicit_user_approval,true);

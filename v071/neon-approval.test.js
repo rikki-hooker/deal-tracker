@@ -53,3 +53,8 @@ test('only the exact observed provider default ACLs are accepted',()=>{
   const a=structuredClone(rows);mutate(a);assert.equal(defaultPrivilegesAllowed(a),false);
  }
 });
+
+test('Mac launcher refuses before clipboard or network when release absent or CI',()=>{
+ const s=spawnSync(process.execPath,[path.join(__dirname,'mac-initialize.js')],{input:'fictional-secret',encoding:'utf8'});
+ assert.equal(s.status,1);const r=JSON.parse(s.stdout);assert.equal(r.result,'HOLD');assert.equal(r.transaction_attempted,false);assert.equal(r.permanent_initialization_authorized,false);assert.ok(!s.stdout.includes('fictional-secret'));
+});
