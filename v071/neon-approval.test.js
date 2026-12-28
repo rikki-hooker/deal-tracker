@@ -5,8 +5,12 @@ const h='a'.repeat(64),now=100000;
 const hashes=A.sourceHashes();
 const args={digest:h,hashes,now,approvalId:h};
 const good={scope:A.scope,target:{...A.TARGET},approval_id:h,explicit_user_approval:true,migration_digest:h,baseline_fingerprint:h,bootstrap_grantor:'postgres',reviewed_commit:'b'.repeat(40),source_hashes:hashes,issued_at:now-1,expires_at:now+1000,attestations:{free_plan:true,no_connected_vercel_projects:true,auth_disabled:true,data_api_disabled:true,rotated_credential:true,recovery_verified:true,fictional_only:true}};
-test('release absent, separately activated only, all bindings required',()=>{
- assert.equal(A.RELEASE,null);
+test('separately activated release requires all bindings; CI stays disabled',()=>{
+ if(A.RELEASE!==null){
+  const I=require('./initialization');
+  assert.equal(A.validateRelease(A.RELEASE,{digest:I.digest(),hashes,now:A.RELEASE.issued_at,approvalId:A.RELEASE.approval_id}),A.RELEASE);
+ }
+ if(process.platform!=='darwin'||process.env.GITHUB_ACTIONS!==undefined)assert.equal(require('./initialization').LIVE_EXECUTION_ENABLED,false);
  assert.equal(A.validateRelease(good,args),good);
  for(const r of [null,{...good,scope:'production'},{...good,explicit_user_approval:false},{...good,target:{...A.TARGET,host:'other.neon.tech'}},{...good,target:{...A.TARGET,branch:'other'}},{...good,migration_digest:'0'.repeat(64)},{...good,baseline_fingerprint:'wrong'},{...good,source_hashes:{}},{...good,reviewed_commit:''},{...good,expires_at:now},{...good,expires_at:now+7*3600000},{...good,attestations:{...good.attestations,auth_disabled:false}}])assert.throws(()=>A.validateRelease(r,args));
  assert.throws(()=>A.validateRelease(good,{...args,approvalId:'0'.repeat(64)}));
@@ -57,4 +61,22 @@ test('only the exact observed provider default ACLs are accepted',()=>{
 test('Mac launcher refuses before clipboard or network when release absent or CI',()=>{
  const s=spawnSync(process.execPath,[path.join(__dirname,'mac-initialize.js')],{input:'fictional-secret',encoding:'utf8'});
  assert.equal(s.status,1);const r=JSON.parse(s.stdout);assert.equal(r.result,'HOLD');assert.equal(r.transaction_attempted,false);assert.equal(r.permanent_initialization_authorized,false);assert.ok(!s.stdout.includes('fictional-secret'));
+});
+test('checkout proof rejects locally altered approval and candidate source mismatch',()=>{
+ const fs=require('node:fs'),os=require('node:os'),{execFileSync}=require('node:child_process');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'tracker-release-proof-'));
+ const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:['ignore','pipe','ignore']}).toString().trim();
+ try{
+  git('init','-q');git('config','user.name','Fixture');git('config','user.email','fixture@example.test');
+  fs.mkdirSync(path.join(root,'v071'));
+  const source=path.join(root,'v071','initialization.js'),release=path.join(root,'v071','neon-release.json');
+  fs.writeFileSync(source,'fixture-source\n');fs.writeFileSync(release,'null\n');
+  git('add','.');git('commit','-qm','candidate');
+  const r={reviewed_commit:git('rev-parse','HEAD'),source_hashes:{'initialization.js':A.sha(fs.readFileSync(source))}};
+  fs.writeFileSync(release,JSON.stringify(r));git('add','.');git('commit','-qm','release');
+  A.verifyCheckout(r,root);
+  fs.writeFileSync(release,'null');assert.throws(()=>A.verifyCheckout(r,root));
+  fs.writeFileSync(release,JSON.stringify(r));
+  assert.throws(()=>A.verifyCheckout({...r,source_hashes:{'initialization.js':'0'.repeat(64)}},root));
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
 });

@@ -11,6 +11,7 @@ async function main(){
  let r,raw='',launched=false;
  try{
   r=A.validateRelease(A.RELEASE,{digest:I.digest(),hashes:A.sourceHashes(),approvalId:A.RELEASE.approval_id});
+  A.verifyCheckout(r);
   require.resolve('pg');
  }catch{return stop('reviewed release, source, dependency or expiry prerequisite')}
  try{

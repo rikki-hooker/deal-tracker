@@ -6,7 +6,7 @@ const {initializeIsolated,digest,LIVE_EXECUTION_ENABLED}=require('./initializati
 const env={PATH:process.env.PATH,HOME:process.env.HOME};
 const docker=(args,input)=>execFileSync('docker',args,{env,input,timeout:120000,stdio:['pipe','pipe','pipe'],maxBuffer:8*1024*1024});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-const psql=(c,sql,db='postgres')=>docker(['exec','-i',c,'psql','-XAt','-v','ON_ERROR_STOP=1','-U','postgres','-d',db],sql).toString().trim();
+const psql=(c,sql,db='postgres')=>docker(['exec','-i',c,'psql','-XAt','-v','ON_ERROR_STOP=1','-U','cloud_admin','-d',db],sql).toString().trim();
 const db='tracker_init_fixture';
 function approval(token){return {scope:'isolated-ci-schema-only',token,digest:digest(),approved:true}}
 async function main(){
@@ -22,10 +22,11 @@ async function main(){
   const root=fs.mkdtempSync('/tmp/tracker-init-');fs.chmodSync(root,0o700);const socketDir=path.join(root,'sock');fs.mkdirSync(socketDir,{mode:0o777});fs.chmodSync(socketDir,0o777);
   const name='tracker-initialization-'+crypto.randomBytes(8).toString('hex'),token=crypto.randomBytes(32).toString('hex');
   const resource={root,name,socketDir,token,started:false};resources.push(resource);
-  docker(['run','-d','--network','none','--name',name,'--mount','type=bind,source='+socketDir+',target=/var/run/postgresql','-e','POSTGRES_HOST_AUTH_METHOD=trust',image]);resource.started=true;
+  docker(['run','-d','--network','none','--name',name,'--mount','type=bind,source='+socketDir+',target=/var/run/postgresql','-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_USER=cloud_admin','-e','POSTGRES_DB=postgres',image]);resource.started=true;
   assert.equal(docker(['inspect','--format','{{.HostConfig.NetworkMode}}',name]).toString().trim(),'none');
   let ready=false;for(let i=0;i<60;i++){try{const v=psql(name,'SHOW server_version_num;');if(/^18\d{4}$/.test(v)&&fs.lstatSync(path.join(socketDir,'.s.PGSQL.5432')).isSocket()){await pause(500);if(/^18\d{4}$/.test(psql(name,'SHOW server_version_num;'))){ready=true;break}}}catch{}await pause(1000)}
   assert.equal(ready,true);
+  assert.equal(psql(name,"SELECT rolname FROM pg_roles WHERE oid=10 AND rolsuper"),'cloud_admin');
   psql(name,"CREATE ROLE neon_superuser NOLOGIN; CREATE ROLE neondb_owner LOGIN NOSUPERUSER CREATEROLE BYPASSRLS; GRANT neon_superuser TO neondb_owner; CREATE DATABASE "+db+" OWNER neondb_owner;");
   psql(name,"ALTER DATABASE "+db+" SET tracker.fixture_token TO '"+token+"';");
   return resource;
@@ -43,7 +44,7 @@ async function main(){
   prove(await invoke(first,'rollback-response-lost'),{result:'HOLD',commit_attempted:false,explicit_rollback:false,independent_baseline_verified:true});
   console.log('PASS: precommit interruption and lost rollback acknowledgement independently leave original baseline');
   // Simulate the exact provider-owned default grants in a disposable fixture, not Neon.
-  psql(first.name,"CREATE ROLE cloud_admin SUPERUSER NOLOGIN; SET ROLE cloud_admin; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, UPDATE, USAGE ON SEQUENCES TO neon_superuser WITH GRANT OPTION; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT DELETE, INSERT, MAINTAIN, SELECT, TRUNCATE, UPDATE ON TABLES TO neon_superuser WITH GRANT OPTION; RESET ROLE;",db);
+  psql(first.name,"SET ROLE cloud_admin; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, UPDATE, USAGE ON SEQUENCES TO neon_superuser WITH GRANT OPTION; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT DELETE, INSERT, MAINTAIN, SELECT, TRUNCATE, UPDATE ON TABLES TO neon_superuser WITH GRANT OPTION; RESET ROLE;",db);
   const defaults=()=>psql(first.name,"SELECT pg_get_userbyid(defaclrole),defaclobjtype,defaclacl::text FROM pg_default_acl ORDER BY 1,2;",db);
   const originalDefaults=defaults();assert.equal(originalDefaults.split('\n').length,2);
   psql(first.name,"ALTER DEFAULT PRIVILEGES FOR ROLE neondb_owner IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC;",db);

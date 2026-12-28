@@ -1,10 +1,10 @@
 'use strict';
-// V0.7.1: isolated commit acceptance and read-only Neon readiness. Live commit hard-disabled.
+// V0.7.1: isolated acceptance; live execution requires a separate bound release on macOS.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {prepare}=require('./rehearsal');
-const LIVE_EXECUTION_ENABLED=false; // Separate reviewed activation and explicit approval required.
 const approval=require('./neon-approval');
+const LIVE_EXECUTION_ENABLED=approval.RELEASE!==null&&process.platform==='darwin'&&process.env.GITHUB_ACTIONS===undefined;
 const {checkIdentity,checkClientTLS}=require('./preflight');
 const OWNER='neondb_owner',DB='tracker_init_fixture';
 const roleNames=['tracker_auditor','tracker_auth','tracker_release_approver','tracker_release_operator','tracker_runtime'];
@@ -242,11 +242,12 @@ async function bootstrap(c){const r=await bootstrapInfo(c);assert.ok(r&&r.rolsup
 async function initialize(config,run){
  const live=config.mode==='neon';
  if(live&&!LIVE_EXECUTION_ENABLED)return hold('live execution disabled');
- const result=hold(null);let c,original,expected,pid,stage='connect';
+ const result=hold(null);let c,original,expected,pid,grantor,stage='connect';
  try{
   ({c,pid}=await connect(config));
   stage='baseline';await noOtherSessions(c);original=await baseline(c);clean(original);
-  if(live){assert.equal(fingerprint(original),config.release.baseline_fingerprint);assert.equal(await bootstrap(c),config.release.bootstrap_grantor)}
+  grantor=await bootstrap(c);
+  if(live){assert.equal(fingerprint(original),config.release.baseline_fingerprint);assert.equal(grantor,config.release.bootstrap_grantor)}
   stage='transaction';result.transaction_attempted=true;await c.query('BEGIN');
   await c.query("SET LOCAL idle_in_transaction_session_timeout='30s'; SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='10s'; SET LOCAL search_path=public,pg_catalog");
   assert.equal((await c.query('SELECT pg_try_advisory_xact_lock(490049) AS locked')).rows[0].locked,true);
@@ -258,7 +259,7 @@ async function initialize(config,run){
   stage='fictional checks';await c.query('SAVEPOINT fictional_only');await fictional(c);await c.query('ROLLBACK TO SAVEPOINT fictional_only');await c.query('RELEASE SAVEPOINT fictional_only');
   await c.query('REVOKE tracker_auditor FROM neondb_owner GRANTED BY neondb_owner');
   await c.query('SET LOCAL search_path=pg_catalog,public');
-  stage='precommit validation';expected=await state(c,config.release?.bootstrap_grantor||'postgres',original.defaults);
+  stage='precommit validation';expected=await state(c,grantor,original.defaults);
   assert.equal((await c.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id,tx);
   await noOtherSessions(c);
   if(['precommit-failure','rollback-response-lost'].includes(config.scenario))throw Error('isolated injected precommit interruption');
@@ -281,7 +282,7 @@ async function initialize(config,run){
    await observer.query('BEGIN READ ONLY');
    const i=await baseline(observer);
    if(require('node:util').isDeepStrictEqual(i,original)){clean(i);result.independent_baseline_verified=true;result.observed_state='original_empty_baseline'}
-   else if(result.commit_attempted&&expected){const persisted=await state(observer,config.release?.bootstrap_grantor||'postgres',original.defaults);assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
+   else if(result.commit_attempted&&expected){const persisted=await state(observer,grantor,original.defaults);assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
    else result.observed_state='unexpected';
    await observer.query('ROLLBACK');
    if(config.scenario==='postcommit-verification-failure'){result.independent_schema_verified=false;result.observed_state='verification_failed';throw Error('isolated observer error')}
@@ -342,6 +343,7 @@ async function liveCLI(){
   assert.equal(process.argv.length,4);assert.equal(process.argv[2],'--approval');
   assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
   const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
+  approval.verifyCheckout(r);
   for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
   opts=approval.directOptions(raw);raw='';approval.privateAttempt(r.approval_id);
   return await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);

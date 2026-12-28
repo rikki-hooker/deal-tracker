@@ -1,5 +1,5 @@
 'use strict';
-// A release record is deliberately absent. A separate reviewed activation must
+// A separate reviewed release record must
 // record explicit operator consent; neither stdin nor environment can authorize.
 const assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto'),path=require('node:path');
 const TARGET=Object.freeze({project:'purple-sound-48266083',branch:'br-patient-queen-bm56w2wy',host:'ep-polished-forest-bmt7a13f.c-18.us-east-1.aws.neon.tech',database:'neondb',owner:'neondb_owner'});
@@ -19,6 +19,20 @@ function validateRelease(r,{digest,hashes,now=Date.now(),approvalId}){
  assert.ok(r.issued_at<=now&&now<r.expires_at&&r.expires_at-r.issued_at<=6*60*60*1000);
  assert.deepEqual(r.attestations,{free_plan:true,no_connected_vercel_projects:true,auth_disabled:true,data_api_disabled:true,rotated_credential:true,recovery_verified:true,fictional_only:true});
  return r;
+}
+// A local record alone cannot authorize. Confirm it is tracked at HEAD, and
+// every bound source is exactly the reviewed Git candidate (no mutable branch lookup).
+function verifyCheckout(r,root=path.resolve(__dirname,'..')){
+ const {execFileSync}=require('node:child_process');
+ const git=(args)=>execFileSync('git',args,{cwd:root,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:require('node:os').homedir(),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_NO_REPLACE_OBJECTS:'1'},timeout:10000,stdio:['ignore','pipe','ignore'],maxBuffer:1024*1024});
+ git(['merge-base','--is-ancestor',r.reviewed_commit,'HEAD']);
+ const record=git(['show','HEAD:v071/neon-release.json']);
+ assert.deepEqual(record,fs.readFileSync(path.join(root,'v071','neon-release.json')));
+ assert.deepEqual(JSON.parse(record.toString('utf8')),r);
+ for(const [p,h] of Object.entries(r.source_hashes)){
+  const rel=path.posix.normalize('v071/'+p);
+  assert.equal(sha(git(['show',r.reviewed_commit+':'+rel])),h);
+ }
 }
 // Only fixed diagnostic labels; never return clipboard values or exception text.
 function directInputProblem(raw){
@@ -41,4 +55,4 @@ function privateAttempt(id){
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,directInputProblem,directOptions,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,directInputProblem,directOptions,privateAttempt};
