@@ -43,8 +43,8 @@ function check(c,empty){
  a.deepEqual(members,roles.map(role=>({role,member:owner,grantor:'postgres',admin_option:true,inherit_option:false,set_option:false})));
  const catalog=rows(c,`SELECT jsonb_agg(to_jsonb(t) ORDER BY name) FROM
  (SELECT relname AS name,pg_get_userbyid(relowner) AS owner,relrowsecurity AS rls,relforcerowsecurity AS forced,
- relacl::text AS acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r')t;`);
- a.deepEqual(catalog.map(x=>x.name),tables);for(const x of catalog){a.equal(x.owner,owner);if(x.name.startsWith('transaction_')){a.equal(x.rls,true);a.equal(x.forced,true)}}
+ (SELECT coalesce(jsonb_agg(jsonb_build_object('grantor',pg_get_userbyid(x.grantor),'grantee',CASE WHEN x.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END,'privilege',x.privilege_type,'grantable',x.is_grantable) ORDER BY pg_get_userbyid(x.grantor),CASE WHEN x.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END,x.privilege_type,x.is_grantable),'[]') FROM aclexplode(coalesce(relacl,acldefault('r',relowner))) x) AS acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r')t;`);
+ a.deepEqual(catalog.map(x=>x.name),tables);for(const x of catalog){a.equal(x.owner,owner);a(x.acl.every(y=>y.grantee!=='PUBLIC'));if(x.name.startsWith('transaction_')){a.equal(x.rls,true);a.equal(x.forced,true)}}
  const funcs=rows(c,`SELECT jsonb_agg(to_jsonb(t) ORDER BY name) FROM (SELECT proname AS name,pg_get_userbyid(proowner) AS owner,
  prosecdef,proconfig,pg_get_functiondef(oid) AS definition,proacl::text AS acl,
  has_function_privilege('tracker_runtime',oid,'EXECUTE') AS runtime,
