@@ -1,1 +1,43 @@
-null
+{
+  "scope": "isolated-fictional-neon-schema-only",
+  "target": {
+    "project": "purple-sound-48266083",
+    "branch": "br-patient-queen-bm56w2wy",
+    "host": "ep-polished-forest-bmt7a13f.c-18.us-east-1.aws.neon.tech",
+    "database": "neondb",
+    "owner": "neondb_owner"
+  },
+  "approval_id": "8ca29e2ed5868c0b34c860df7623101e565e9cda44e7f7fc397bb58b62b93df1",
+  "explicit_user_approval": true,
+  "migration_digest": "b03d9961302538d7d5edb8d75559ffa085f8fb262900783e5baf3f8ac2809215",
+  "baseline_fingerprint": "bf4a798c67ae7205acc226837301523e06430b8bd49c3ca6f75887b028c1b5db",
+  "bootstrap_grantor": "cloud_admin",
+  "reviewed_commit": "2f8a1e49ea9159eacc83d2f2744ee2a9958e189e",
+  "source_hashes": {
+    "initialization.js": "2cb9c908b4b2836c80e34ff0dbd1ac0d683ecfcd863dd113aa2ab7285a021190",
+    "neon-approval.js": "6dbca185c7fbb40b3fa6d65efb7584d635f81b8c4575bbfecc2e7b85b01d0ccb",
+    "preflight.js": "e824dd68d2708aa1d0e5eb34513a0d9535cb16b1406f721b046556603b4efe32",
+    "rehearsal.js": "87710612af7b3def3ddf99db7cfe30d83cc8a6da9bb2ac94d72af50af7a14deb",
+    "readiness.js": "75c6d47880ae25de114c92afbd28e89eda9357e07d0104d3b61992e601cfbf42",
+    "mac-readiness.js": "64eb82cf2e5b2018830bfe98426a4c1ecdde90faa384beb91a6c17ff664ec945",
+    "mac-initialize.js": "b4400a5e93cebf19e94104f3d7fa3497e28f2e73a138ac38f7e81d8a18471612",
+    "../package-lock.json": "7c75e379b36f63ab23ec22a3e5fb3384030c71e596f73c0c237451a1dc8c7c4d"
+  },
+  "issued_at": 1798475038350,
+  "expires_at": 1798496638350,
+  "attestations": {
+    "free_plan": true,
+    "no_connected_vercel_projects": true,
+    "auth_disabled": true,
+    "data_api_disabled": true,
+    "rotated_credential": true,
+    "recovery_verified": true,
+    "fictional_only": true
+  },
+  "readiness_checked_at": "2026-12-28T06:44:14.055Z",
+  "reviewed_ci_run": 52335985665,
+  "prior_release_commit": "7a87013c538fe8fb5aff60fe9111a7e39a45b865",
+  "correction": "expired launch stopped before clipboard; renewal preserves original receipt and requires fresh independent baseline before write",
+  "prior_issued_at": 1798440920832,
+  "prior_expires_at": 1798462520832
+}
