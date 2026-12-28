@@ -24,3 +24,17 @@ jobs:
       - run: npm test
       - name: Confirm no Vercel auto-deployment
         run: node -e "require('node:assert/strict').equal(require('./vercel.json').git.deploymentEnabled,false)"
+
+  pg18-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a085c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - name: Isolated PostgreSQL 18 encrypted recovery and role cleanup
+        run: node v071/pg18-recovery-test.js
