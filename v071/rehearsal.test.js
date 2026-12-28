@@ -73,3 +73,14 @@ test('catalog inventory uses text arrays; unparsed name arrays cannot pass',asyn
  for(const expr of ['c.relname::text','t.typname::text','rolname::text'])assert.ok(sql.includes('ARRAY(SELECT '+expr));
  assert.throws(()=>pristine({...baseline,relations:'{}'}));
 });
+
+test('private URI diagnostics report fixed labels and accept only approved connection',()=>{
+ const {inputProblem}=require('./rehearsal');
+ const good='postgresql://neondb_owner:fictional-test-password@'+host+'/neondb?sslmode=require&channel_binding=require';
+ assert.equal(inputProblem(good),null);
+ assert.equal(inputProblem("psql '"+good+"'"),'clipboard is not a bare PostgreSQL connection string');
+ assert.equal(inputProblem(good.replace(host,host.replace('.c-','-pooler.c-'))),'direct endpoint mismatch (check pooling and project)');
+ assert.equal(inputProblem(good.replace('neondb_owner','different')),'database or role mismatch');
+ assert.equal(inputProblem(good.replace('fictional-test-password','********')),'missing or masked password');
+ assert.equal(inputProblem(good+'&unknown=fictional-private-value'),'unsupported or duplicate connection options');
+});

@@ -44,3 +44,7 @@ When prompted, copy the DIRECT connection string from Neon (pooling OFF), return
 ### Inventory parser correction
 
 Operator supplied five empty catalog categories following Better Auth disablement and password rotation. Locked pg-types 2.2.0 does not register name[] (OID 1003); catalog names are now explicitly cast to text before array construction. No inventory allowlist or rollback safeguard was relaxed. Baseline query versus validation failures are distinguished and only a five-character SQLSTATE may be reported. The actual driver parser behavior is checked in offline CI. Do not re-use the previously exposed credential.
+
+### Mac clipboard launcher
+
+Run `node v071/mac-rehearsal.js` from the pinned checkout. After the launcher starts, copy the new direct connection string from the Neon Connect modal (pooling OFF), then wait 30 seconds without pasting. The launcher reads the clipboard locally, supplies only stdin to the reviewed rehearsal in a cleared environment, and reports fixed diagnostic categories for source, version, host, role, password and URI option failures. No raw URI is printed. Afterward clear clipboard with harmless text. All endpoint, source and transaction guards remain unchanged.

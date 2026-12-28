@@ -155,11 +155,34 @@ async function rehearsal(Client,opts){
  }
  return {result:!failed&&rolledBack&&cleanup?'PASS':'HOLD',failed_stage:failed,sqlstate,transaction_attempted:attempted,explicit_rollback:rolledBack,independent_cleanup_verified:cleanup,migrations_rehearsed:!failed?run.length:null,permanent_initialization_authorized:false};
 }
-async function main(){
- if(process.stdin.isTTY||process.argv.length!==2||Number(process.versions.node.split('.')[0])!==22)throw Error('local prerequisite');
- prepare();let raw='';for await(const part of process.stdin){raw+=part;if(raw.length>4096)throw Error('invalid input')}
- const opts=connectionOptions(raw);raw='';if(opts.host!==HOST)throw Error('wrong endpoint');
- const result=await rehearsal(require('pg').Client,opts);console.log(JSON.stringify(result,null,2));if(result.result!=='PASS')process.exitCode=2;
+// Return only fixed labels; never log the URI, option names/values, or thrown error.
+function inputProblem(raw){
+ if(typeof raw!=='string'||raw.length>4096)return 'clipboard size';
+ const value=raw.trim();
+ if(!/^postgres(?:ql)?:\/\//.test(value))return 'clipboard is not a bare PostgreSQL connection string';
+ let u;try{u=new URL(value)}catch{return 'connection string syntax'}
+ if(u.hostname!==HOST)return 'direct endpoint mismatch (check pooling and project)';
+ if(u.username!=='neondb_owner'||u.pathname!=='/neondb')return 'database or role mismatch';
+ if(!u.password||/^\*+$/.test(u.password))return 'missing or masked password';
+ if(u.hash||(u.port&&u.port!=='5432'))return 'unexpected connection fragment or port';
+ let decoded;try{decoded=decodeURIComponent(u.password)}catch{return 'password encoding'};
+ if(!decoded)return 'missing password';
+ try{connectionOptions(value)}catch{return 'unsupported or duplicate connection options'};
+ return null;
 }
-if(require.main===module)main().catch(()=>{console.error('REHEARSAL STOPPED: invalid input, source hash or local prerequisite; review before retry.');process.exitCode=1});
-module.exports={prepare,pristine,rehearsal};
+function stopped(stage){
+ console.log(JSON.stringify({result:'HOLD',failed_stage:stage,transaction_attempted:false,permanent_initialization_authorized:false},null,2));
+ process.exitCode=1;
+}
+async function main(){
+ if(process.stdin.isTTY||process.argv.length!==2)return stopped('private stdin required');
+ if(Number(process.versions.node.split('.')[0])!==22)return stopped('Node 22 required');
+ try{prepare()}catch{return stopped('reviewed migration source hash mismatch')}
+ let raw='';try{for await(const part of process.stdin){raw+=part;if(raw.length>4096)return stopped('clipboard size')}}catch{return stopped('clipboard read')}
+ const problem=inputProblem(raw);if(problem)return stopped(problem);
+ const opts=connectionOptions(raw);raw='';
+ let Client;try{Client=require('pg').Client}catch{return stopped('locked pg dependency missing')}
+ const result=await rehearsal(Client,opts);console.log(JSON.stringify(result,null,2));if(result.result!=='PASS')process.exitCode=2;
+}
+if(require.main===module)main().catch(()=>stopped('unexpected local error'));
+module.exports={prepare,pristine,rehearsal,inputProblem};
