@@ -34,3 +34,12 @@ test('safe clipboard diagnostics distinguish empty, non-URI, pooled and masked i
  assert.equal(A.directInputProblem(v.replace('fictional','%2A%2A')),'missing or masked password');
  assert.equal(A.directInputProblem(v.replace('sslmode=require','sslmode=disable')),'unsupported or duplicate connection options');
 });
+test('inventory diagnostics preserve all safety blockers and do not expose object names',()=>{
+ const {inventoryReport,inventoryBlockers}=require('./initialization');
+ const b={relations:[],functions:[],types:[],roles:[],schemas:[],defaults:[],owner_memberships:[],schema_owner:'pg_database_owner'};
+ const yes=inventoryReport(b,0,{rolsuper:true,name:'provider'});
+ assert.deepEqual(inventoryBlockers(yes),[]);
+ const no=inventoryReport({...b,relations:['private-table'],defaults:[{secret:'private-acl'}],schema_owner:'unexpected-name'},2,{rolsuper:false,name:'private-role'});
+ assert.deepEqual(inventoryBlockers(no),['other database client sessions present','public_relations not empty','default_privileges not empty','unexpected public schema owner','bootstrap superuser not verified']);
+ assert.ok(!JSON.stringify(no).includes('private-'));assert.ok(!JSON.stringify(no).includes('unexpected-name'));
+});
