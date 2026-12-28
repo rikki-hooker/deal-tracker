@@ -1,9 +1,11 @@
 'use strict';
-// V0.7.1 candidate: test-only Unix sockets. No live launcher, no Neon network connection.
+// V0.7.1: isolated commit acceptance and read-only Neon readiness. Live commit hard-disabled.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {prepare}=require('./rehearsal');
-const LIVE_EXECUTION_ENABLED=false;
+const LIVE_EXECUTION_ENABLED=false; // Separate reviewed activation and explicit approval required.
+const approval=require('./neon-approval');
+const {checkIdentity,checkClientTLS}=require('./preflight');
 const OWNER='neondb_owner',DB='tracker_init_fixture';
 const roleNames=['tracker_auditor','tracker_auth','tracker_release_approver','tracker_release_operator','tracker_runtime'];
 const tableNames=['tracker_bootstrap_proofs','tracker_browser_handoffs','tracker_challenges','tracker_disabled_grants','tracker_oauth_states','tracker_oauth_tokens','tracker_rate_windows','tracker_reenable_audit','tracker_release_approvals','tracker_release_events','tracker_release_gate','tracker_replays','tracker_sessions','transaction_access','transaction_audit','transaction_records'];
@@ -115,16 +117,21 @@ async function identity(client,token){
 }
 async function connect(config,observer=false){
  const {Client}=require('pg');
- const c=new Client({host:config.socketDir,port:5432,database:DB,user:OWNER,ssl:false,
+ const live=config.mode==='neon';
+ const c=new Client(live?{...config.opts,application_name:'tracker-v071-neon-'+(observer?'readiness':'initializer')}:{host:config.socketDir,port:5432,database:DB,user:OWNER,ssl:false,
   connectionTimeoutMillis:5000,query_timeout:12000,statement_timeout:10000,application_name:'tracker-isolated-initialization-candidate'});
  c.on('error',()=>{});
- try{await c.connect();if(observer)await c.query('SET default_transaction_read_only=on');
-  await c.query('SET search_path=pg_catalog,public');const pid=await identity(c,config.token);return {c,pid};
+ try{await c.connect();const tls=live?checkClientTLS(c,approval.TARGET.host):null;
+  if(observer)await c.query('SET default_transaction_read_only=on');
+  await c.query('SET search_path=pg_catalog,public');
+  if(live){const x=(await c.query(identitySQL)).rows[0];checkIdentity(x);assert.equal(x.rolbypassrls,true);assert.equal(x.neon_superuser,true);const pid=(await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;return {c,pid,tls}}
+  const pid=await identity(c,config.token);return {c,pid};
  }catch(e){await c.end().catch(()=>{});throw e}
 }
 async function baseline(c){
  const i=await inventory(c);
  i.defaults=(await c.query("SELECT defaclobjtype,defaclacl::text FROM pg_default_acl WHERE defaclnamespace IN (0,'public'::regnamespace) ORDER BY defaclrole,defaclnamespace,defaclobjtype")).rows;
+ i.owner_memberships=(await c.query("SELECT r.rolname::text AS role,g.rolname::text AS grantor,am.admin_option,am.inherit_option,am.set_option FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.roleid JOIN pg_roles g ON g.oid=am.grantor WHERE am.member=(SELECT oid FROM pg_roles WHERE rolname=current_user) ORDER BY role,grantor")).rows;
  i.schema_owner=(await c.query("SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname='public'")).rows[0].owner;
  return i;
 }
@@ -136,7 +143,7 @@ async function noOtherSessions(c){
  const r=(await c.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()")).rows[0];
  assert.equal(r.count,0);
 }
-async function state(c){
+async function state(c,grantor='postgres'){
  // Required exact matrices and RLS behavior from the reviewed rehearsal; add persistent-only checks.
  await verifyRoles(c);
  const members=(await c.query(`SELECT r.rolname AS role,m.rolname AS member,g.rolname AS grantor,
@@ -144,7 +151,7 @@ async function state(c){
  FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.roleid JOIN pg_roles m ON m.oid=am.member
  JOIN pg_roles g ON g.oid=am.grantor WHERE left(r.rolname,8)='tracker_' OR left(m.rolname,8)='tracker_' ORDER BY role,member,grantor`)).rows;
  assert.equal(members.length,5);
- for(let i=0;i<roleNames.length;i++){const x=members[i];assert.deepEqual(x,{role:roleNames[i],member:OWNER,grantor:'postgres',admin_option:true,inherit_option:false,set_option:false,bootstrap:true})}
+ for(let i=0;i<roleNames.length;i++){const x=members[i];assert.deepEqual(x,{role:roleNames[i],member:OWNER,grantor,admin_option:true,inherit_option:false,set_option:false,bootstrap:true})}
  const ownerMembership=(await c.query("SELECT rolname,pg_has_role($1,oid,'SET') AS can_set,pg_has_role($1,oid,'USAGE') AS can_inherit FROM pg_roles WHERE left(rolname,8)='tracker_' ORDER BY rolname",[OWNER])).rows;
  assert.deepEqual(ownerMembership.map(x=>x.rolname),roleNames);
  for(const x of ownerMembership){assert.equal(x.can_set,false);assert.equal(x.can_inherit,false)}
@@ -180,10 +187,18 @@ async function state(c){
 async function initializeIsolated(input){
  let run,config;
  try{run=prepare();config=validateInput(input,run)}catch{return hold('authorization, source, or isolated target prerequisite')}
+ return initialize(config,run);
+}
+function fingerprint(i){return approval.sha(JSON.stringify(i))}
+async function bootstrap(c){const r=(await c.query('SELECT rolname::text AS name,rolsuper FROM pg_roles WHERE oid=10')).rows[0];assert.ok(r&&r.rolsuper===true);return r.name}
+async function initialize(config,run){
+ const live=config.mode==='neon';
+ if(live&&!LIVE_EXECUTION_ENABLED)return hold('live execution disabled');
  const result=hold(null);let c,original,expected,pid,stage='connect';
  try{
   ({c,pid}=await connect(config));
   stage='baseline';await noOtherSessions(c);original=await baseline(c);clean(original);
+  if(live){assert.equal(fingerprint(original),config.release.baseline_fingerprint);assert.equal(await bootstrap(c),config.release.bootstrap_grantor)}
   stage='transaction';result.transaction_attempted=true;await c.query('BEGIN');
   await c.query("SET LOCAL idle_in_transaction_session_timeout='30s'; SET LOCAL lock_timeout='2s'; SET LOCAL statement_timeout='10s'; SET LOCAL search_path=public,pg_catalog");
   assert.equal((await c.query('SELECT pg_try_advisory_xact_lock(490049) AS locked')).rows[0].locked,true);
@@ -195,10 +210,11 @@ async function initializeIsolated(input){
   stage='fictional checks';await c.query('SAVEPOINT fictional_only');await fictional(c);await c.query('ROLLBACK TO SAVEPOINT fictional_only');await c.query('RELEASE SAVEPOINT fictional_only');
   await c.query('REVOKE tracker_auditor FROM neondb_owner GRANTED BY neondb_owner');
   await c.query('SET LOCAL search_path=pg_catalog,public');
-  stage='precommit validation';expected=await state(c);
+  stage='precommit validation';expected=await state(c,config.release?.bootstrap_grantor||'postgres');
   assert.equal((await c.query('SELECT pg_current_xact_id()::text AS id')).rows[0].id,tx);
   await noOtherSessions(c);
   if(['precommit-failure','rollback-response-lost'].includes(config.scenario))throw Error('isolated injected precommit interruption');
+  if(live)approval.validateRelease(config.release,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:config.release.approval_id});
   stage='commit';result.commit_attempted=true;
   const committed=await c.query('COMMIT');
   assert.equal(committed.command,'COMMIT');
@@ -217,16 +233,60 @@ async function initializeIsolated(input){
    await observer.query('BEGIN READ ONLY');
    const i=await baseline(observer);
    if(require('node:util').isDeepStrictEqual(i,original)){clean(i);result.independent_baseline_verified=true;result.observed_state='original_empty_baseline'}
-   else if(result.commit_attempted&&expected){const persisted=await state(observer);assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
+   else if(result.commit_attempted&&expected){const persisted=await state(observer,config.release?.bootstrap_grantor||'postgres');assert.deepEqual(persisted,expected);result.independent_schema_verified=true;result.observed_state='expected_schema_only'}
    else result.observed_state='unexpected';
    await observer.query('ROLLBACK');
    if(config.scenario==='postcommit-verification-failure'){result.independent_schema_verified=false;result.observed_state='verification_failed';throw Error('isolated observer error')}
   }catch{result.independent_baseline_verified=false;result.independent_schema_verified=false;result.observed_state='verification_failed';if(!result.failed_stage)result.failed_stage='independent observation'}
   finally{if(observer)await observer.end().catch(()=>{})}
  }
- if(!result.failed_stage&&result.commit_acknowledged&&result.independent_schema_verified){result.result='ISOLATED_PASS';result.migrations_initialized=run.length}
+ if(!result.failed_stage&&result.commit_acknowledged&&result.independent_schema_verified){result.result=live?'LIVE_SCHEMA_ONLY_PASS':'ISOLATED_PASS';result.migrations_initialized=run.length;result.permanent_initialization_authorized=live}
  else if(!result.failed_stage)result.failed_stage='independent observation';
  return result;
 }
-if(require.main===module){console.log(JSON.stringify(hold('live execution disabled; separate reviewed activation and explicit user approval required')));process.exitCode=1}
-module.exports={initializeIsolated,digest,LIVE_EXECUTION_ENABLED};
+// Read-only observations, twice on independent direct sessions. No advisory locks,
+// schema writes, or approval record changes. A result is evidence, not permission.
+async function readiness(raw){
+ const result={result:'HOLD',failed_stage:'local prerequisites',permanent_initialization_authorized:false,transaction_attempted:false};
+ let config,run,prior,pid,grantor;
+ try{
+  assert.equal(process.platform,'darwin');assert.equal(process.env.GITHUB_ACTIONS,undefined);
+  assert.equal(Number(process.versions.node.split('.')[0]),22);
+  assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
+  run=prepare(); config={mode:'neon',opts:approval.directOptions(raw)};raw='';
+  for(let i=0;i<2;i++){
+   let c;
+   try{
+    result.failed_stage='direct verified TLS and identity';const o=await connect(config,true);c=o.c;
+    assert.notEqual(o.pid,pid);pid=o.pid;
+    result.failed_stage='read-only inventory';await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    assert.equal((await c.query("SELECT current_setting('transaction_read_only') AS mode")).rows[0].mode,'on');
+    await noOtherSessions(c);const b=await baseline(c);clean(b);const g=await bootstrap(c);
+    if(i){assert.deepEqual(b,prior);assert.equal(g,grantor)}else{prior=b;grantor=g}
+    await c.query('ROLLBACK');result.client_tls=o.tls;
+   }finally{if(c)await c.end().catch(()=>{})}
+  }
+  Object.assign(result,{result:'READ_ONLY_READY',failed_stage:null,independent_inventory_verified:true,read_only_transactions_completed:2,baseline_fingerprint:fingerprint(prior),migration_digest:digest(run),bootstrap_grantor:grantor,public_relations:prior.relations.length,public_functions:prior.functions.length,public_types:prior.types.length,tracker_roles:prior.roles.length,other_schemas:prior.schemas.length,default_privileges:prior.defaults.length,source_hashes:approval.sourceHashes(),checked_at:new Date().toISOString()});
+ }catch{result.result='HOLD'}
+ finally{raw='';if(config)config.opts.password=''}
+ return result;
+}
+async function liveCLI(){
+ // This condition is evaluated before stdin, dependency loading for a connection,
+ // local receipt creation, or network activity. Never accept an approval via stdin.
+ if(!LIVE_EXECUTION_ENABLED||!approval.RELEASE)return hold('live execution disabled; separate reviewed activation and explicit user approval required');
+ let raw='',opts;
+ try{
+  assert.equal(process.platform,'darwin');assert.equal(process.env.GITHUB_ACTIONS,undefined);
+  assert.equal(Number(process.versions.node.split('.')[0]),22);assert.equal(process.stdin.isTTY,false);
+  assert.equal(process.argv.length,4);assert.equal(process.argv[2],'--approval');
+  assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
+  const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
+  for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
+  opts=approval.directOptions(raw);raw='';approval.privateAttempt(r.approval_id);
+  return await initialize({mode:'neon',opts,release:r,scenario:'normal'},run);
+ }catch{return hold('authorization, source, or live prerequisite')}
+ finally{raw='';if(opts)opts.password=''}
+}
+if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));process.exitCode=r.result==='LIVE_SCHEMA_ONLY_PASS'?0:1}).catch(()=>{console.log(JSON.stringify(hold('live execution stopped')));process.exitCode=1});
+module.exports={initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness};

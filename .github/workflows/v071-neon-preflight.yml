@@ -18,7 +18,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --check v071/preflight.js
       - run: node --check v071/mac-rehearsal.js
-      - run: node --test v071/preflight.test.js v071/rehearsal.test.js
+      - run: node --test v071/preflight.test.js v071/rehearsal.test.js v071/neon-approval.test.js
+      - run: node --check v071/readiness.js && node --check v071/mac-readiness.js && node --check v071/initialization.js
       - name: Verify locked driver array parser behavior
         run: node -e "const a=require('node:assert/strict'),t=require('pg').types;a.equal(t.getTypeParser(1003)('{}'),'{}');a.deepEqual(t.getTypeParser(1009)('{}'),[]);a.deepEqual(t.getTypeParser(1009)('{neon_auth}'),['neon_auth'])"
       - run: npm test
@@ -41,3 +42,4 @@ jobs:
 
       - name: Isolated initializer commit control and independent observation
         run: node v071/initialization-isolated-test.js
+
