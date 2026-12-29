@@ -42,12 +42,13 @@ async function catalog(c){
  const access=await rows('SELECT account_id::text,deal_id::text,user_id::text,person_id::text,can_edit FROM public.transaction_access');
  return {structure,acl:sorted(acl),roles,members,counts,gate,records,access};
 }
-function verifyDelta(before,after){
+function verifyDelta(before,after,phase='complete'){
+ a.ok(['complete','no-login'].includes(phase));
  same(before.structure,after.structure);same(before.gate,after.gate);
  a.equal(after.gate.length,1);a.equal(after.gate[0].enabled,false);a.equal(after.gate[0].draining,true);
  same(after.roles.filter(r=>!names.includes(r.name)),before.roles);
  const additions=after.roles.filter(r=>names.includes(r.name));a.equal(additions.length,3);
- for(const [k,name] of Object.entries(ROLES)){const r=additions.find(r=>r.name===name);a.ok(r);a.equal(r.rolconnlimit,ROLE_LIMITS[k]);a.equal(r.rolcanlogin,true);a.equal(r.rolinherit,true);for(const f of ['rolsuper','rolcreaterole','rolcreatedb','rolreplication','rolbypassrls'])a.equal(r[f],false);a.equal(r.rolconfig,null);a.equal(r.rolvaliduntil,null)}
+ for(const [k,name] of Object.entries(ROLES)){const r=additions.find(r=>r.name===name);a.ok(r);a.equal(r.rolconnlimit,ROLE_LIMITS[k]);a.equal(r.rolcanlogin,phase==='complete');a.equal(r.rolinherit,true);for(const f of ['rolsuper','rolcreaterole','rolcreatedb','rolreplication','rolbypassrls'])a.equal(r[f],false);a.equal(r.rolconfig,null);a.equal(r.rolvaliduntil,null)}
  same(after.members.filter(m=>!names.includes(m.role)&&!names.includes(m.member)),before.members);
  const memberAdds=after.members.filter(m=>names.includes(m.role)||names.includes(m.member));
  const expectedMembers=[...names.map(role=>({role,member:'neondb_owner',grantor:'cloud_admin',admin:true,inh:false,can_set:false})),...Object.entries(groups).filter(([,g])=>g).map(([k,role])=>({role,member:ROLES[k],grantor:'neondb_owner',admin:false,inh:true,can_set:false}))];
@@ -57,6 +58,7 @@ function verifyDelta(before,after){
  a.equal(direct.length,2);
  const expectedGrant=(kind,obj,privilege,grantors)=>{const r=direct.find(x=>x.kind===kind&&x.obj===obj);a.ok(r);a.equal(r.sub,'');a.equal(r.grantee,ROLES.gate);a.equal(r.privilege,privilege);a.equal(r.grantable,false);a.ok(grantors.includes(r.grantor))};
  expectedGrant('schema','public','USAGE',['neondb_owner','pg_database_owner']);expectedGrant('table','tracker_release_gate','SELECT',['neondb_owner']);
+ if(phase==='no-login'){same(after.counts,before.counts);same(after.records,before.records);same(after.access,before.access);return}
  same(after.counts,{...before.counts,transaction_records:1,transaction_access:1});
  a.equal(after.records.length,1);const {updated_at,...rec}=after.records[0];a.ok(updated_at instanceof Date);
  same(rec,{account_id:String(P.PILOT.accountId),deal_id:String(P.PILOT.dealId),schema_version:'1',revision:'0',field_values:P.fixture()});
@@ -121,4 +123,4 @@ async function provision({connectOwner,expectedFingerprint,stageCredentials,veri
  else if(!result.failed_stage)result.failed_stage='independent observation';
  return result;
 }
-module.exports={provision,catalog,verifyDelta,verifyEffective};
+module.exports={provision,catalog,verifyDelta,verifyEffective,readonly,alone,tableNames};

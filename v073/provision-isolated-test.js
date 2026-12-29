@@ -41,38 +41,49 @@ async function main(){
   a.equal(psql('SELECT pg_reload_conf()'),'t');
   await new Promise(r=>setTimeout(r,750));
   a.equal(psql("SELECT count(*) FROM pg_hba_file_rules WHERE type='local' AND auth_method='scram-sha-256' AND 'tracker_staging_gate'=ANY(user_name)"),'1');
-  const original=await baseline(),Core=require('./provision-core');
-  let staged=0,envVars;
-  const stageCredentials=async x=>{staged++;envVars=x};
+  const original=await baseline(),Core=require('./provision-core'),S=require('./staged-provision');
+  let attempts=0,evidence;
+  const attempt=async()=>{attempts++},saveVerified=async e=>{evidence=JSON.parse(JSON.stringify(e))};
+  const config={phase:'roles',connectOwner:()=>connect(),expectedFingerprint:original,attempt,saveVerified};
+  let r=await S.execute({...config,expectedFingerprint:'0'.repeat(64)});a.equal(r.result,'HOLD');a.equal(r.neon_write_attempted,false);a.equal(attempts,0);
+  r=await S.execute({...config,isolatedFailure:true});if(r.failed_stage!=='precommit exact delta')console.error('Stage one interrupted: '+JSON.stringify(r));
+  a.equal(r.result,'HOLD');a.equal(r.commit_attempted,false);a.equal(r.rollback_acknowledged,true);a.equal(r.independent_pre_stage_verified,true);a.equal(await baseline(),original);a.equal(attempts,1);
+  r=await S.execute(config);if(r.result!=='NOLOGIN_ROLES_PASS')console.error('Stage one: '+JSON.stringify(r));
+  a.equal(r.result,'NOLOGIN_ROLES_PASS');a.equal(r.independent_post_stage_verified,true);a.equal(r.release_gate_closed,true);a.equal(attempts,2);
+  S.checkEvidence(evidence,original);
+  const current=await Core.readonly(()=>connect(),Core.catalog);Core.verifyDelta(evidence.original,current,'no-login');
+  a.equal(current.roles.filter(x=>x.name.startsWith('tracker_staging_')&&x.rolcanlogin).length,0);
+  a.equal(current.records.length,0);a.equal(current.access.length,0);
+  const duplicate=await S.execute(config);a.equal(duplicate.result,'HOLD');a.equal(duplicate.neon_write_attempted,false);a.equal(attempts,2);
+  console.log('PASS: exact original baseline, guarded NOLOGIN commit, independent original-state rollback and repeat refused');
+  // Simulate provider-generated password reset only in the private PG18
+  // cluster. SQL plaintext here is disposable CI-only input; live resets
+  // must occur via Neon Console/API and never use these statements.
+  const passwords=P.generatePasswords(),envVars=P.credentials(passwords),urls=Object.fromEntries(Object.keys(P.NAMES).map(k=>[k,envVars[P.NAMES[k]]]));
+  c=await connect();for(const [k,role] of Object.entries(require('../v072/neon-runtime').ROLES))await c.query("ALTER ROLE "+role+" PASSWORD '"+passwords[k]+"'");await c.end();c=null;
+  const rotated=await Core.readonly(()=>connect(),Core.catalog);a.equal(R.fingerprint(rotated),evidence.stagedCatalogFingerprint);
   const verifyLogins=async()=>{
-   // Independently connect to each restricted local login. No remote host or
-   // published port. Actual SCRAM authentication is required; live TLS check is separate.
    for(const [key,role] of Object.entries(require('../v072/neon-runtime').ROLES)){
-    const password=new URL(envVars[P.NAMES[key]]).password;
-    await a.rejects(connect(role,'wrong-'+password),e=>e.code==='28P01');
-    let login;try{login=await connect(role,password);await login.query('BEGIN READ ONLY');
+    await a.rejects(connect(role,'wrong-'+passwords[key]),e=>e.code==='28P01');
+    let login;try{login=await connect(role,passwords[key]);await login.query('BEGIN READ ONLY');
      a.deepEqual((await login.query('SELECT enabled,draining FROM public.tracker_release_gate')).rows,[{enabled:false,draining:true}]);
      a.equal((await login.query("SELECT has_schema_privilege(current_user,'public','CREATE') AS ok")).rows[0].ok,false);
     }finally{if(login)await login.end()}
    }return true;
   };
-  const config={connectOwner:()=>connect(),expectedFingerprint:original,stageCredentials,verifyLogins};
-  const wrong=await Core.provision({...config,expectedFingerprint:'0'.repeat(64)});
-  a.equal(wrong.result,'HOLD');a.equal(wrong.neon_write_attempted,false);a.equal(staged,0);
-  const interrupted=await Core.provision({...config,isolatedFailure:true});
-  if(interrupted.failed_stage!=='precommit exact delta')console.error('Isolated failure stage: '+JSON.stringify(interrupted));
-  a.equal(interrupted.result,'HOLD');a.equal(interrupted.neon_write_attempted,true);a.equal(interrupted.commit_attempted,false);a.equal(interrupted.rollback_acknowledged,true);a.equal(interrupted.independent_baseline_verified,true);
-  a.equal(await baseline(),original);a.equal(staged,1);
-  console.log('PASS: exact guarded transaction rejects drift; precommit interruption independently restores full original baseline');
-  const complete=await Core.provision(config);
-  if(complete.result!=='RUNTIME_PROVISION_PASS')console.error('Isolated result: '+JSON.stringify(complete));
-  a.equal(complete.result,'RUNTIME_PROVISION_PASS');a.equal(complete.commit_acknowledged,true);a.equal(complete.independent_provisioning_verified,true);a.equal(complete.restricted_logins_verified,true);a.equal(complete.release_gate_closed,true);a.equal(staged,2);
+  const finish={phase:'finish',connectOwner:()=>connect(),expectedFingerprint:original,evidence,urls,attempt,verifyLogins};
+  r=await S.execute({...finish,urls:{...urls,gate:urls.auth}});a.equal(r.result,'HOLD');a.equal(r.neon_write_attempted,false);a.equal(attempts,2);
+  r=await S.execute({...finish,isolatedFailure:true});if(r.failed_stage!=='precommit exact delta')console.error('Stage two interrupted: '+JSON.stringify(r));
+  a.equal(r.result,'HOLD');a.equal(r.commit_attempted,false);a.equal(r.rollback_acknowledged,true);a.equal(r.independent_pre_stage_verified,true);a.equal(R.fingerprint(await Core.readonly(()=>connect(),Core.catalog)),evidence.stagedCatalogFingerprint);
+  r=await S.execute(finish);if(r.result!=='RUNTIME_PROVISION_PASS')console.error('Stage two: '+JSON.stringify(r));
+  a.equal(r.result,'RUNTIME_PROVISION_PASS');a.equal(r.commit_acknowledged,true);a.equal(r.independent_post_stage_verified,true);a.equal(r.restricted_logins_verified,true);a.equal(r.release_gate_closed,true);a.equal(attempts,4);
   c=await connect();await c.query('BEGIN READ ONLY');await verify(c);await c.end();c=null;
-  const repeated=await Core.provision(config);a.equal(repeated.result,'HOLD');a.equal(repeated.neon_write_attempted,false);a.equal(staged,2);
-  console.log('PASS: actual coordinator commits exact delta once, independent owner and three SCRAM-authenticated local logins verified; wrong passwords and repeat refused');
-  const localCLI=path.join(__dirname,'mac-provision.js');
-  a.throws(()=>execFileSync(process.execPath,[localCLI,'0'.repeat(40)],{env,stdio:['ignore','pipe','pipe']}),e=>e.status===1&&String(e.stdout).includes('local prerequisites'));
-  console.log('PASS: Mac-only live entrypoint refuses CI and non-interactive input');
+  r=await S.execute(finish);a.equal(r.result,'HOLD');a.equal(r.neon_write_attempted,false);a.equal(attempts,4);
+  console.log('PASS: simulated password rotation, exact final atomic LOGIN+fixture commit, independently verified SCRAM logins, rollback leaves NOLOGIN, bad/duplicate execution rejected');
+  const localCLI=path.join(__dirname,'mac-staged-provision.js');
+  a.throws(()=>execFileSync(process.execPath,[localCLI,'roles','0'.repeat(40)],{env,stdio:['ignore','pipe','pipe']}),e=>e.status===1&&String(e.stdout).includes('local prerequisites'));
+  a.throws(()=>execFileSync(process.execPath,[path.join(__dirname,'mac-provision.js')],{env,stdio:['ignore','pipe','pipe']}),e=>e.status===1&&String(e.stdout).includes('previous attempt disabled'));
+  console.log('PASS: Mac-only and retired-entrypoint safeguards');
 
  }finally{if(c)await c.end().catch(()=>{});if(started){docker(['exec','-u','0',name,'chmod','0777','/var/run/postgresql']);docker(['rm','-f','-v',name])}fs.rmSync(root,{recursive:true,force:true})}
 }
