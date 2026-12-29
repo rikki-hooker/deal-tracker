@@ -1,4 +1,12 @@
-# V0.7.1 final readiness and approval boundary
+# V0.7.1 Neon initialization — schema-only PASS; deployment HOLD
+
+## Completed schema-only initialization — December 28, 2026 (Pacific)
+
+Operator supplied sanitized live initializer result for reviewed release `0e99e2176a4c03d819e6ccc1477249e5615567b7`: LIVE_SCHEMA_ONLY_PASS; all twelve migrations initialized, commit acknowledged, fresh read-only baseline verified, independent post-commit schema verified, observed state expected_schema_only. The initializer did not roll back the successful commit; independent_baseline_verified=false is expected on this success path (rather than rollback verification). This is operator-supplied live execution evidence, not a second remote database observation by the development agent. The prior [CI run](https://github.com/rikki-hooker/Deal-Tracker/actions/runs/52451369198) passed both jobs.
+
+This success closes the one-time initialization stage. The activation record is retired to null; retain the local attempt receipt, do not rerun the initializer, do not delete or reset the database. The historical readiness/activation instructions below are superseded by this completion record. Do not run the pristine-baseline probe on the initialized schema.
+
+Next: prepare an authenticated backup and verify restoration of the initialized schema in a separate isolated local PostgreSQL 18 target, then prepare restricted non-owner application login roles and fictional fixture validation. Keep gate disabled/draining and no connected Vercel project, no customer data, no live OAuth or FUB or original spreadsheet changes. These subsequent stages are not completed by the schema-only result. No additional live execution authorized by this evidence record.
 
 **HOLD — no permanent initialization authorized.** The previously observed rollback-only Neon rehearsal reported 12 migrations, explicit rollback and independent cleanup. Permanent commits have been exercised only in disposable PostgreSQL 18 fixtures. The current release has an empty approval record and live execution disabled without the separate release. No production deployment, OAuth registration, CRM or original spreadsheet changes, paid upgrades, new hosted resources, or real data are authorized.
 
