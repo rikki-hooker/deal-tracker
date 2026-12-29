@@ -21,7 +21,7 @@ async function clipboard(){
  finally{raw='';clear()}
 }
 async function main(){
- let stage='local prerequisites',opts,urls,sessionTLS;const receipt={result:'HOLD',failed_stage:null,neon_write_attempted:false,commit_attempted:false};
+ let stage='local prerequisites',opts,urls,sessionTLS,fileCreated=false;const receipt={result:'HOLD',failed_stage:null,neon_write_attempted:false,commit_attempted:false};
  try{
   a.equal(process.platform,'darwin');a.equal(Number(process.versions.node.split('.')[0]),22);a.equal(process.env.GITHUB_ACTIONS,undefined);a.equal(process.argv.length,3);a.equal(process.stdin.isTTY,true);a.equal(process.stdout.isTTY,true);
   verifyCheckout(process.argv[2]);
@@ -41,16 +41,16 @@ async function main(){
   stage='guarded provisioning';const result=await Core.provision({
    expectedFingerprint:Plan.EXPECTED,connectOwner,
    stageCredentials:async credentials=>{
-    privateDirectory(dir);const fd=fs.openSync(file,'wx',0o600);
+    privateDirectory(dir);const fd=fs.openSync(file,'wx',0o600);fileCreated=true;
     try{fs.writeFileSync(fd,JSON.stringify({scope:'fictional-testing-only',target:{project:A.TARGET.project,branch:A.TARGET.branch,database:A.TARGET.database},candidate:process.argv[2],...credentials},null,2)+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
     urls={gate:credentials[Plan.NAMES.gate],auth:credentials[Plan.NAMES.auth],runtime:credentials[Plan.NAMES.runtime]};
    },
    verifyLogins:async()=>{a.ok(urls);const {pools,close}=createPools(urls,Pool,ROLE_LIMITS);try{return await probe(pools,{state:'dark',connectionLimits:ROLE_LIMITS,connectionBudget:MIN_BUDGET})}finally{await close()}}
   });
-  Object.assign(receipt,result,{client_tls:sessionTLS||null,credentials_file_created:!!urls,release_activation_attempted:false});
+  Object.assign(receipt,result,{client_tls:sessionTLS||null,credentials_file_created:fileCreated,release_activation_attempted:false});
   if(receipt.result==='RUNTIME_PROVISION_PASS'){receipt.credential_file=file;receipt.fixture_records=1;receipt.access_rows=1;receipt.connection_limits=ROLE_LIMITS;receipt.pre_provisioning_schema_fingerprint=Plan.EXPECTED}
  }catch(e){receipt.failed_stage=stage;receipt.diagnostic_code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed'}finally{
-  if(opts)opts.password='';if(urls)for(const k of Object.keys(urls))urls[k]='';console.log(JSON.stringify(receipt,null,2));process.exitCode=receipt.result==='RUNTIME_PROVISION_PASS'?0:1;
+  receipt.credentials_file_created=fileCreated;if(opts)opts.password='';if(urls)for(const k of Object.keys(urls))urls[k]='';console.log(JSON.stringify(receipt,null,2));process.exitCode=receipt.result==='RUNTIME_PROVISION_PASS'?0:1;
  }
 }
 if(require.main===module)main().catch(()=>{console.log('{"result":"HOLD","failed_stage":"unexpected local error"}');process.exitCode=1});
