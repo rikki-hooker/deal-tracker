@@ -14,7 +14,6 @@ async function main(){
  const psql=(sql,database='postgres')=>docker(['exec','-i',name,'psql','-XAt','-v','ON_ERROR_STOP=1','-U','cloud_admin','-d',database],sql).toString().trim();
  const connect=async(user=owner,password)=>{const client=new Client({host:sock,port:5432,user,password,database:db,ssl:false,connectionTimeoutMillis:5000,query_timeout:30000});await client.connect();await client.query('SET search_path=pg_catalog,public');return client};
  async function baseline(){const client=await connect();try{await client.query('BEGIN READ ONLY');return R.fingerprint(await I.inspectInitializedSchema(client))}finally{await client.end()}}
- async function apply(client,queries){for(const q of queries){const r=await client.query(q);if(q.text.startsWith('INSERT'))a.equal(r.rowCount,1)}}
  async function verify(client){
   const roles=(await client.query("SELECT rolname::text AS name,rolconnlimit AS cap,rolcanlogin AS login,rolinherit AS inh,rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls OR pg_has_role(oid,'neon_superuser','MEMBER') AS elevated FROM pg_roles WHERE rolname LIKE 'tracker_staging_%' ORDER BY rolname")).rows;
   a.deepEqual(roles,[{name:'tracker_staging_auth',cap:10,login:true,inh:true,elevated:false},{name:'tracker_staging_gate',cap:6,login:true,inh:true,elevated:false},{name:'tracker_staging_runtime',cap:6,login:true,inh:true,elevated:false}]);
@@ -35,21 +34,37 @@ async function main(){
   psql("ALTER DATABASE "+db+" SET tracker.fixture_token TO '"+token+"';");
   const result=await I.initializeIsolated({socketDir:sock,token,approval:{scope:'isolated-ci-schema-only',token,digest:I.digest(),approved:true}});
   a.equal(result.result,'ISOLATED_PASS');
-  const original=await baseline(),passwords=P.generatePasswords(),queries=P.changes(passwords);
-  c=await connect();await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');await apply(c,queries);await verify(c);await c.query('ROLLBACK');await c.end();c=null;
-  a.equal(await baseline(),original);
-  console.log('PASS: exact change set applied in PG18 and full original baseline independently restored after rollback');
-  c=await connect();await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');await apply(c,queries);await verify(c);await c.query('COMMIT');await c.end();c=null;
+  const original=await baseline(),Core=require('./provision-core');
+  let staged=0,envVars;
+  const stageCredentials=async x=>{staged++;envVars=x};
+  const verifyLogins=async()=>{
+   // Independently connect to each restricted local login. No remote host or
+   // published port. This fixture uses trust; live TLS/password check is separate.
+   for(const [key,role] of Object.entries(require('../v072/neon-runtime').ROLES)){
+    let login;try{login=await connect(role,new URL(envVars[P.NAMES[key]]).password);await login.query('BEGIN READ ONLY');
+     a.deepEqual((await login.query('SELECT enabled,draining FROM public.tracker_release_gate')).rows,[{enabled:false,draining:true}]);
+     a.equal((await login.query("SELECT has_schema_privilege(current_user,'public','CREATE') AS ok")).rows[0].ok,false);
+    }finally{if(login)await login.end()}
+   }return true;
+  };
+  const config={connectOwner:()=>connect(),expectedFingerprint:original,stageCredentials,verifyLogins};
+  const wrong=await Core.provision({...config,expectedFingerprint:'0'.repeat(64)});
+  a.equal(wrong.result,'HOLD');a.equal(wrong.neon_write_attempted,false);a.equal(staged,0);
+  const interrupted=await Core.provision({...config,isolatedFailure:true});
+  if(interrupted.failed_stage!=='precommit exact delta')console.error('Isolated failure stage: '+JSON.stringify(interrupted));
+  a.equal(interrupted.result,'HOLD');a.equal(interrupted.neon_write_attempted,true);a.equal(interrupted.commit_attempted,false);a.equal(interrupted.rollback_acknowledged,true);a.equal(interrupted.independent_baseline_verified,true);
+  a.equal(await baseline(),original);a.equal(staged,1);
+  console.log('PASS: exact guarded transaction rejects drift; precommit interruption independently restores full original baseline');
+  const complete=await Core.provision(config);
+  if(complete.result!=='RUNTIME_PROVISION_PASS')console.error('Isolated result: '+JSON.stringify(complete));
+  a.equal(complete.result,'RUNTIME_PROVISION_PASS');a.equal(complete.commit_acknowledged,true);a.equal(complete.independent_provisioning_verified,true);a.equal(complete.restricted_logins_verified,true);a.equal(complete.release_gate_closed,true);a.equal(staged,2);
   c=await connect();await c.query('BEGIN READ ONLY');await verify(c);await c.end();c=null;
-  // A second clean login sees the grant through the intended group only;
-  // local auth is trust, so TLS and credential authentication remain live checks.
-  for(const [key,role] of Object.entries(require('../v072/neon-runtime').ROLES)){
-   c=await connect(role,passwords[key]);await c.query('BEGIN READ ONLY');
-   const gate=(await c.query('SELECT enabled,draining FROM public.tracker_release_gate')).rows;a.deepEqual(gate,[{enabled:false,draining:true}]);
-   a.equal((await c.query("SELECT has_schema_privilege(current_user,'public','CREATE') AS ok")).rows[0].ok,false);
-   await c.end();c=null;
-  }
-  console.log('PASS: isolated commit independently verified; all three restricted local logins see closed gate');
+  const repeated=await Core.provision(config);a.equal(repeated.result,'HOLD');a.equal(repeated.neon_write_attempted,false);a.equal(staged,2);
+  console.log('PASS: actual coordinator commits exact delta once, independent owner and three local logins verified; repeat refused');
+  const localCLI=path.join(__dirname,'mac-provision.js');
+  a.throws(()=>execFileSync(process.execPath,[localCLI,'0'.repeat(40)],{env,stdio:['ignore','pipe','pipe']}),e=>e.status===1&&String(e.stdout).includes('local prerequisites'));
+  console.log('PASS: Mac-only live entrypoint refuses CI and non-interactive input');
+
  }finally{if(c)await c.end().catch(()=>{});if(started){docker(['exec','-u','0',name,'chmod','0777','/var/run/postgresql']);docker(['rm','-f','-v',name])}fs.rmSync(root,{recursive:true,force:true})}
 }
 main().catch(()=>{console.error('HOLD: isolated provisioning assertion failed (details suppressed)');process.exitCode=1});

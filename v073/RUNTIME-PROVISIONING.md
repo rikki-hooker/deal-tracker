@@ -4,7 +4,7 @@ Approved scope (2026-12-29): existing disconnected Neon testing project only, th
 
 Operator-reported recovery receipt: BACKUP_RESTORE_PASS, TLSv1.3, backup authenticated, isolated restore verified, temporary cluster removed, 16 tables, 0 application rows, no Neon write attempted. Exact baseline fingerprint: `3a29a893b46ee08cd488095e12cb3da5e962655513712ce03db2c0cdd944de43`. This is the original pre-provisioning fingerprint, not an expected post-provisioning fingerprint (it includes ACLs, memberships and row counts).
 
-Candidate module: provision-plan.js. This is an offline change-set generator, not an executable migration. It intentionally has no live CLI or automatic connection. Do not print its output; generated URLs and SCRAM verifiers are sensitive. Do not run the SQL individually.
+Candidate module: provision-plan.js is an offline change-set generator and never connects. provision-core.js implements the guarded one-transaction coordinator; mac-provision.js is the only live entrypoint, restricted to the approved Mac, pinned clean checkout, local confirmation, exact target and TLS. Do not print its output; generated URLs and SCRAM verifiers are sensitive. Do not run the SQL individually.
 
 Required before execution:
 - Pin clean reviewed source; retain null activation and initialization release records and disabled Git deployment configuration. Confirm target project/branch, direct host, database, owner, TLS, no connected Vercel project, Auth/Data API off, no concurrent sessions and no changes to the existing recovery evidence.
@@ -18,4 +18,4 @@ Vercel: three eventual Preview-only names are TRACKER_DB_GATE_URL, TRACKER_AUTH_
 
 Fixture: FUB deal 115, account 1578419160, user 2, person 911, "101 Example Street — TEST", "Deal Tracker TEST", Pending, Buyer, purchase price 500000; no closing date, all tasks false, conditions TBD, other dates null. Existing fictional FUB record only; no FUB call or mutation needed.
 
-Status: preparation candidate; live provisioning is HOLD until the guarded actual transaction has isolated evidence. Offline plan tests alone do not constitute execution approval or PostgreSQL integration evidence.
+Status: live provisioning remains HOLD until the exact commit's GitHub isolated coordinator job and offline job both pass. A trusted operator must launch the reviewed commit on their Mac; never run individual statements. The encrypted backup/restore receipt remains required, and the only approval is the existing fictional Neon testing scope. The local credential file is owner-only (0700 directory and 0600 exclusive file); it is a one-attempt marker, never share or upload its contents. If output is HOLD, preserve the file and paste only the sanitized JSON receipt; do not retry. Once a successful receipt is reviewed, preview-only configuration is a separate phase.

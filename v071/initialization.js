@@ -368,6 +368,15 @@ async function liveCLI(){
 if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));process.exitCode=r.result==='LIVE_SCHEMA_ONLY_PASS'?0:1}).catch(()=>{console.log(JSON.stringify(hold('live execution stopped')));process.exitCode=1});
 async function inspectInitializedSchema(c){
  assert.equal((await c.query("SELECT current_setting('transaction_read_only') AS mode")).rows[0].mode,'on');
+ return inspectInitializedState(c);
+}
+// Same strict zero-data schema inspector, explicitly limited to pre-mutation
+// provisioning transactions. The original recovery read-only guard is unchanged.
+async function inspectProvisioningBaseline(c){
+ assert.equal((await c.query("SELECT current_setting('transaction_read_only') AS mode")).rows[0].mode,'off');
+ return inspectInitializedState(c);
+}
+async function inspectInitializedState(c){
  const grantor=await bootstrap(c);assert.equal(grantor,'cloud_admin');const current=await baseline(c);
  assert.equal(defaultPrivilegesAllowed(current.defaults),true);
  const observed=await state(c,grantor,current.defaults);
@@ -378,4 +387,4 @@ async function inspectInitializedSchema(c){
  assert.equal(acl.length,tableNames.length);for(const r of observed.relations)if(r.relkind==='r'){const e=acl.find(x=>x.name===r.name);assert.ok(e&&e.acl);r.acl=e.acl}
  return observed;
 }
-module.exports={inspectInitializedSchema,initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};
+module.exports={inspectInitializedSchema,inspectProvisioningBaseline,initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};
