@@ -1,7 +1,7 @@
 'use strict';
 // Reviewed preview bootstrap. Empty tracked activation denies before reading
 // environment values, constructing a pool or making any provider request.
-const {createPools,options,LIMITS}=require('../v072/neon-runtime');
+const {createPools,options,LIMITS,approvedPasswordFormat}=require('../v072/neon-runtime');
 const {probe}=require('../v072/privileges');
 const {createHosted,checkConfig,denied,validPath}=require('../v072/hosted');
 const {isIP}=require('node:net');
@@ -42,7 +42,7 @@ function parseConfig(env,review,now=Date.now()){
  }));
  const urls=Object.fromEntries(Object.entries(DB_NAMES).map(([role,name])=>{
   const raw=env[name];const o=options(raw,role);
-  if(o.password.length<20)throw bad();return [role,raw];
+  if(!approvedPasswordFormat(o.password))throw bad();return [role,raw];
  }));
  const config=checkConfig({mode:'hosted-candidate',origin:r.origin,frameOrigin:r.frameOrigin,pilot:ids,
  secret:env.FUB_EMBEDDED_APP_SECRET,system:env.FUB_SYSTEM,systemKey:env.FUB_SYSTEM_KEY,clientId:env.FUB_OAUTH_CLIENT_ID,clientSecret:env.FUB_OAUTH_CLIENT_SECRET,

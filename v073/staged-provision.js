@@ -4,7 +4,7 @@
 // permanent credentials in SQL. Failed stages are never auto-retried.
 const a=require('node:assert/strict'),crypto=require('node:crypto');
 const I=require('../v071/initialization'),R=require('../v071/schema-recovery'),P=require('./provision-plan'),C=require('./provision-core');
-const {ROLES,options}=require('../v072/neon-runtime'),{ROLE_LIMITS}=require('./preview');
+const {ROLES,options,approvedPasswordFormat}=require('../v072/neon-runtime'),{ROLE_LIMITS}=require('./preview');
 const same=(x,y)=>a.equal(R.fingerprint(x),R.fingerprint(y));
 const sha=s=>crypto.createHash('sha256').update(s).digest('hex');
 const keys=Object.keys(ROLES);
@@ -16,9 +16,16 @@ function noLoginQueries(passwords){
 function finalQueries(){return [...keys.map(k=>({text:'ALTER ROLE '+ROLES[k]+' LOGIN'})),
  {text:'INSERT INTO public.transaction_records(account_id,deal_id,field_values) VALUES($1,$2,$3)',values:[P.PILOT.accountId,P.PILOT.dealId,JSON.stringify(P.fixture())]},
  {text:'INSERT INTO public.transaction_access(account_id,deal_id,user_id,person_id,can_edit) VALUES($1,$2,$3,$4,true)',values:[P.PILOT.accountId,P.PILOT.dealId,P.PILOT.userId,P.PILOT.personId]}]}
+// Accept a bare URI or the exact psql single/double-quoted URI copied by
+// the Console; never execute a shell command or allow arguments/options.
+function clipboardUri(raw){
+ a.equal(typeof raw,'string');a.ok(raw.length<=4096);const trimmed=raw.trim();
+ const wrapper=trimmed.match(/^psql\s+(['"])(postgres(?:ql)?:\/\/[^\s'"]+)\1$/);
+ const uri=wrapper?wrapper[2]:trimmed;a.match(uri,/^postgres(?:ql)?:\/\/[^\s'"]+$/);return uri;
+}
 function checkFinalUrls(urls,digests){
  a.deepEqual(Object.keys(urls).sort(),keys.slice().sort());a.deepEqual(Object.keys(digests).sort(),keys.slice().sort());
- const passwords=keys.map(k=>{a.match(digests[k],/^[a-f0-9]{64}$/);const p=options(urls[k],k).password;a.ok(p.length>=20);a.ok(!Object.values(digests).includes(sha(p)));return p});a.equal(new Set(passwords).size,3);
+ const passwords=keys.map(k=>{a.match(digests[k],/^[a-f0-9]{64}$/);const p=options(urls[k],k).password;a.ok(approvedPasswordFormat(p));a.ok(!Object.values(digests).includes(sha(p)));return p});a.equal(new Set(passwords).size,3);
 }
 // Original catalog and independently observed immutable NOLOGIN catalog are
 // saved in owner-only local evidence. Only the three role password resets may
@@ -85,4 +92,4 @@ async function execute({phase,connectOwner,expectedFingerprint,evidence,attempt,
  if(result.result==='HOLD'&&!result.failed_stage)result.failed_stage='independent observation';
  return result;
 }
-module.exports={execute,checkEvidence,disposable,noLoginQueries,finalQueries,checkFinalUrls};
+module.exports={execute,checkEvidence,disposable,noLoginQueries,finalQueries,checkFinalUrls,clipboardUri};

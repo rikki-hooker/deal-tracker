@@ -69,3 +69,11 @@ test('approved simulated preview cold-start dispatches through existing gate; ex
  enabled=false;assert.equal((await h(request())).status,503);assert.equal(admitted,1);
  t=review.expiresAt;assert.equal((await h(request())).status,503);assert.equal(created,3);assert.equal(admitted,1);
 });
+
+test('accepts observed provider-generated password format only on pinned Neon URLs; arbitrary short, wrong host and duplicate rejected',()=>{
+ const gate=env.TRACKER_DB_GATE_URL.replace('fixture-password-only-gate','npg_AbCdEf012345');
+ assert.equal(parseConfig({...env,TRACKER_DB_GATE_URL:gate},review,now).urls.gate,gate);
+ for(const invalid of [gate.replace('npg_AbCdEf012345','arbitrary-short'),gate.replace(TARGET.host,'example.invalid'),gate.replace(ROLES.gate,ROLES.auth)])assert.throws(()=>parseConfig({...env,TRACKER_DB_GATE_URL:invalid},review,now));
+ const auth=env.TRACKER_AUTH_DATABASE_URL.replace('fixture-password-only-auth','npg_AbCdEf012345');
+ assert.throws(()=>parseConfig({...env,TRACKER_DB_GATE_URL:gate,TRACKER_AUTH_DATABASE_URL:auth},review,now));
+});

@@ -32,6 +32,10 @@ const identitySQL=`SELECT current_database() AS db,current_user AS login,session
  has_schema_privilege(current_user,'public','USAGE') AS schema_usage,
  pg_has_role(current_user,'neon_superuser','MEMBER') AS neon_superuser
  FROM pg_roles r WHERE r.rolname=current_user`;
+// Only call after options() has pinned the authorized direct Neon endpoint and role.
+// Neon documents 60-bit entropy for Console/API/CLI-generated role passwords.
+// Permit the observed provider-generated format, not arbitrary short passwords.
+function approvedPasswordFormat(password){return typeof password==='string'&&(password.length>=20||/^npg_[A-Za-z0-9]{12}$/.test(password))}
 function checkIdentity(x,role,connectionLimit){
  if(!x||x.db!==TARGET.database||x.login!==ROLES[role]||x.session!==x.login||
   !Number.isSafeInteger(x.version_num)||x.version_num<180000||x.version_num>=190000||
@@ -62,4 +66,4 @@ function createPools(urls,Pool,connectionLimits){
  })]));
  return {pools,close:()=>Promise.allSettled(Object.values(raw).map(p=>p.end()))};
 }
-module.exports={ROLES,LIMITS,options,identitySQL,checkIdentity,checkedConnect,createPools};
+module.exports={ROLES,LIMITS,options,approvedPasswordFormat,identitySQL,checkIdentity,checkedConnect,createPools};

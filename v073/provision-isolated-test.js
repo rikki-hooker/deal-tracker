@@ -59,7 +59,16 @@ async function main(){
   // Simulate provider-generated password reset only in the private PG18
   // cluster. SQL plaintext here is disposable CI-only input; live resets
   // must occur via Neon Console/API and never use these statements.
-  const passwords=P.generatePasswords(),envVars=P.credentials(passwords),urls=Object.fromEntries(Object.keys(P.NAMES).map(k=>[k,envVars[P.NAMES[k]]]));
+  // Model the actual Neon-generated format with fresh random fixture-only test passwords.
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',keys=Object.keys(P.NAMES);
+  const passwords=Object.fromEntries(keys.map(k=>[k,'npg_'+Array.from({length:12},()=>alphabet[crypto.randomInt(alphabet.length)]).join('')]));
+  const {ROLES}=require('../v072/neon-runtime'),{TARGET}=require('../v071/neon-approval');
+  const urls=Object.fromEntries(keys.map(k=>[k,'postgresql://'+ROLES[k]+':'+passwords[k]+'@'+TARGET.host+'/'+TARGET.database+'?sslmode=verify-full&channel_binding=require']));
+  a.equal(S.clipboardUri(" psql '"+urls.gate+"'\n"),urls.gate);
+  a.equal(S.clipboardUri(urls.gate+'\n'),urls.gate);
+  a.throws(()=>S.clipboardUri("psql '"+urls.gate+"' -c 'SELECT 1'"));
+  a.throws(()=>S.checkFinalUrls({...urls,gate:urls.gate.replace(passwords.gate,'arbitrary-short')},evidence.disposableDigests));
+  S.checkFinalUrls(urls,evidence.disposableDigests);
   c=await connect();for(const [k,role] of Object.entries(require('../v072/neon-runtime').ROLES))await c.query("ALTER ROLE "+role+" PASSWORD '"+passwords[k]+"'");await c.end();c=null;
   const rotated=await Core.readonly(()=>connect(),Core.catalog);a.equal(R.fingerprint(rotated),evidence.stagedCatalogFingerprint);
   const verifyLogins=async()=>{
