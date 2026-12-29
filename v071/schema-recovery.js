@@ -21,6 +21,7 @@ function createRoles(st){
  const flags=x=>['ADMIN '+String(x.admin_option).toUpperCase(),'INHERIT '+String(x.inherit_option).toUpperCase(),'SET '+String(x.set_option).toUpperCase()].join(', ');
  return `CREATE ROLE neon_superuser NOLOGIN; CREATE ROLE ${owner} LOGIN NOSUPERUSER CREATEROLE BYPASSRLS;\n`+roles.map(r=>`CREATE ROLE ${r} NOLOGIN NOSUPERUSER NOBYPASSRLS;`).join('\n')+'\n'+membership.map(x=>`GRANT ${x.role} TO ${owner} WITH ${flags(x)};`).join('\n')+`\nCREATE DATABASE ${db} OWNER ${owner} TEMPLATE template0;`;
 }
+function restoreList(list){let hits=0;const lines=list.split('\n').map(line=>{if(/^\d+;\s+\d+\s+\d+\s+SCHEMA - public(?:\s|$)/.test(line)){hits++;return ';'+line}return line});a.equal(hits,1);return lines.join('\n')}
 function canonical(x){if(Array.isArray(x))return x.map(canonical);if(x instanceof Date)return x.toISOString();if(x&&typeof x==='object')return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])]));return x}
 function fingerprint(x){return A.sha(JSON.stringify(canonical(x)))}
 async function observer(opts){const {Client}=require('pg'),c=new Client(opts);c.on('error',()=>{});try{await c.connect();await c.query('SET default_transaction_read_only=on; SET search_path=pg_catalog,public');return c}catch(e){await c.end().catch(()=>{});throw e}}
@@ -35,11 +36,12 @@ async function restore(root,archive,key,source){
   a.equal(psql(socket,"SELECT inet_client_addr() IS NULL AND current_user='cloud_admin' AND current_setting('listen_addresses')=''"),'t');
   psql(socket,createRoles(source));
   a.equal(psql(socket,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace",db),'0');
-  // A schema-filtered dump includes CREATE SCHEMA public. Remove only the
-  // empty default schema on this just-created, socket-only restore target.
-  psql(socket,'DROP SCHEMA public RESTRICT;',db);
+  // Keep PostgreSQL's predefined public schema and its baseline ACL. The
+  // archive explicitly includes CREATE SCHEMA public; omit only that TOC
+  // entry, retaining its ACL, comments and every application object.
+  a.equal(psql(socket,"SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='public'",db),'pg_database_owner');
   const recovered=B.open(archive,key);a.equal(fingerprint(JSON.parse(recovered.roles.toString())),fingerprint(source));
-  try{run('pg_restore',['-w','--exit-on-error','--single-transaction','--dbname='+db],localEnvironment(socket),recovered.dump)}finally{recovered.dump.fill(0);recovered.roles.fill(0)}
+  try{const list=restoreList(run('pg_restore',['--list'],baseEnv,recovered.dump).toString());const toc=path.join(root,'restore.list');fs.writeFileSync(toc,list,{flag:'wx',mode:0o600});run('pg_restore',['-w','--exit-on-error','--single-transaction','--use-list='+toc,'--dbname='+db],localEnvironment(socket),recovered.dump)}finally{recovered.dump.fill(0);recovered.roles.fill(0)}
   c=await observer({host:socket,port:5432,user:owner,database:db,ssl:false,connectionTimeoutMillis:5000,query_timeout:15000});
   const id=(await c.query("SELECT current_database() AS db, current_user AS owner, inet_client_addr() IS NULL AS local, current_setting('listen_addresses') AS listen")).rows[0];a.deepEqual(id,{db,owner,local:true,listen:''});
   const restored=await capture(c);a.equal(fingerprint(restored),fingerprint(source));await c.query('ROLLBACK');
@@ -65,4 +67,4 @@ async function main(){let stage='local prerequisites',root,c,opts,raw='',archive
  }catch(e){result.failed_stage=stage;result.diagnostic_code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed'}finally{raw='';if(opts)opts.password='';if(c)await c.end().catch(()=>{});if(root&&!cleanup){try{const pid=path.join(root,'data','postmaster.pid');if(!fs.existsSync(pid)){fs.rmSync(root,{recursive:true,force:true});result.temporary_cluster_removed=true}}catch{}}console.log(JSON.stringify(result,null,2));process.exitCode=result.result==='BACKUP_RESTORE_PASS'?0:1}
 }
 if(require.main===module)main().catch(()=>{console.log('{"result":"HOLD","failed_stage":"unexpected local error"}');process.exitCode=1});
-module.exports={createRoles,dumpEnvironment,localEnvironment,escapePass,fingerprint};
+module.exports={restoreList,createRoles,dumpEnvironment,localEnvironment,escapePass,fingerprint};

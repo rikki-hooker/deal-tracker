@@ -73,12 +73,14 @@ async function main(){
   console.log("Recovery fixture: create private restore target and roles");
   const restored=await start(false);psql(restored.name,recovery.createRoles(original));
   assert.equal(psql(restored.name,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace",'tracker_recovery_only'),'0');
-  psql(restored.name,'DROP SCHEMA public RESTRICT;','tracker_recovery_only');
+  assert.equal(psql(restored.name,"SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='public'",'tracker_recovery_only'),'pg_database_owner');
+  const toc=recovery.restoreList(docker(['exec','-i',restored.name,'pg_restore','--list'],dump).toString());
+  docker(['exec','-i',restored.name,'tee','/tmp/tracker-recovery.list'],toc);
   console.log("Recovery fixture: restoring snapshot");
-  docker(['exec','-i',restored.name,'pg_restore','-U','cloud_admin','-d','tracker_recovery_only','--exit-on-error','--single-transaction'],dump);
+  docker(['exec','-i',restored.name,'pg_restore','-U','cloud_admin','-d','tracker_recovery_only','--exit-on-error','--single-transaction','--use-list=/tmp/tracker-recovery.list'],dump);
   console.log("Recovery fixture: comparing restored inventory");
   const dest=await open(restored,'tracker_recovery_only');
-  try{const actual=await inspectInitializedSchema(dest);for(const k of Object.keys(original))assert.equal(recovery.fingerprint(actual[k]),recovery.fingerprint(original[k]),'restored parity '+k);assert.equal(recovery.fingerprint(actual),recovery.fingerprint(original))}finally{await dest.end();dump.fill(0)}
+  try{const actual=await inspectInitializedSchema(dest);for(const k of Object.keys(original)){if(recovery.fingerprint(actual[k])!==recovery.fingerprint(original[k])){if(k==='inv')for(const field of Object.keys(original.inv)){if(recovery.fingerprint(actual.inv[field])!==recovery.fingerprint(original.inv[field]))console.error('Disposable fixture inventory difference '+field+': '+JSON.stringify({original:original.inv[field],restored:actual.inv[field]}))}assert.equal(recovery.fingerprint(actual[k]),recovery.fingerprint(original[k]),'restored parity '+k)}}assert.equal(recovery.fingerprint(actual),recovery.fingerprint(original))}finally{await dest.end();dump.fill(0)}
   console.log('PASS: actual initialized schema-only snapshot dump and independent complete restored parity');
   console.log('PASS: exact provider default privileges preserved through rollback and permanent isolated commit; altered defaults and dirty baseline rejected');
   const uncertain=await start();
