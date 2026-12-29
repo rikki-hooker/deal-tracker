@@ -2,7 +2,8 @@
 // Only disposable containers. No published network ports; test clients use private Unix sockets.
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {initializeIsolated,digest,LIVE_EXECUTION_ENABLED}=require('./initialization');
+const {initializeIsolated,digest,LIVE_EXECUTION_ENABLED,inspectInitializedSchema}=require('./initialization');
+const recovery=require('./schema-recovery');
 const env={PATH:process.env.PATH,HOME:process.env.HOME};
 const docker=(args,input)=>execFileSync('docker',args,{env,input,timeout:120000,stdio:['pipe','pipe','pipe'],maxBuffer:8*1024*1024});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -18,7 +19,7 @@ async function main(){
  assert.throws(()=>denied(process.execPath,[path.join(__dirname,'initialization.js')],{input:'fictional-input',env,stdio:['pipe','pipe','pipe'] }),e=>e.status===1&&String(e.stdout).includes('live execution disabled'));
  docker(['pull','postgres:18']);const image=docker(['image','inspect','--format','{{.Id}}','postgres:18']).toString().trim();assert.match(image,/^sha256:[a-f0-9]{64}$/);
  const resources=[];
- async function start(){
+ async function start(setup=true){
   const root=fs.mkdtempSync('/tmp/tracker-init-');fs.chmodSync(root,0o700);const socketDir=path.join(root,'sock');fs.mkdirSync(socketDir,{mode:0o777});fs.chmodSync(socketDir,0o777);
   const name='tracker-initialization-'+crypto.randomBytes(8).toString('hex'),token=crypto.randomBytes(32).toString('hex');
   const resource={root,name,socketDir,token,started:false};resources.push(resource);
@@ -27,6 +28,7 @@ async function main(){
   let ready=false;for(let i=0;i<60;i++){try{const v=psql(name,'SHOW server_version_num;');if(/^18\d{4}$/.test(v)&&fs.lstatSync(path.join(socketDir,'.s.PGSQL.5432')).isSocket()){await pause(500);if(/^18\d{4}$/.test(psql(name,'SHOW server_version_num;'))){ready=true;break}}}catch{}await pause(1000)}
   assert.equal(ready,true);
   assert.equal(psql(name,"SELECT rolname FROM pg_roles WHERE oid=10 AND rolsuper"),'cloud_admin');
+  if(!setup)return resource;
   psql(name,"CREATE ROLE neon_superuser NOLOGIN; CREATE ROLE neondb_owner LOGIN NOSUPERUSER CREATEROLE BYPASSRLS; GRANT neon_superuser TO neondb_owner; CREATE DATABASE "+db+" OWNER neondb_owner;");
   psql(name,"ALTER DATABASE "+db+" SET tracker.fixture_token TO '"+token+"';");
   return resource;
@@ -59,6 +61,19 @@ async function main(){
   prove(await invoke(first),{result:'ISOLATED_PASS',transaction_attempted:true,commit_attempted:true,commit_acknowledged:true,independent_schema_verified:true,observed_state:'expected_schema_only',migrations_initialized:12});
   prove(await invoke(first),{result:'HOLD',failed_stage:'baseline',transaction_attempted:false,commit_attempted:false});
   assert.equal(defaults(),originalDefaults);
+  // Exercise the same actual-source inspector, snapshot dump, limited role
+  // reconstruction and full parity on a separate disposable PG18 cluster.
+  const {Client}=require('pg');
+  async function open(resource,database){const c=new Client({host:resource.socketDir,port:5432,user:'neondb_owner',database,ssl:false,connectionTimeoutMillis:5000});await c.connect();await c.query('SET search_path=pg_catalog,public; BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');return c}
+  let original,dump,src=await open(first,db);
+  try{original=await inspectInitializedSchema(src);const snap=(await src.query('SELECT pg_export_snapshot() AS snap')).rows[0].snap;
+   dump=docker(['exec',first.name,'pg_dump','-U','neondb_owner','-d',db,'-Fc','--schema=public','--snapshot='+snap]);
+  }finally{await src.end()}
+  const restored=await start(false);psql(restored.name,recovery.createRoles(original));
+  docker(['exec','-i',restored.name,'pg_restore','-U','cloud_admin','-d','tracker_recovery_only','--exit-on-error','--single-transaction'],dump);
+  const dest=await open(restored,'tracker_recovery_only');
+  try{const actual=await inspectInitializedSchema(dest);for(const k of Object.keys(original))assert.equal(recovery.fingerprint(actual[k]),recovery.fingerprint(original[k]),'restored parity '+k);assert.equal(recovery.fingerprint(actual),recovery.fingerprint(original))}finally{await dest.end();dump.fill(0)}
+  console.log('PASS: actual initialized schema-only snapshot dump and independent complete restored parity');
   console.log('PASS: exact provider default privileges preserved through rollback and permanent isolated commit; altered defaults and dirty baseline rejected');
   const uncertain=await start();
   prove(await invoke(uncertain,'commit-response-lost'),{result:'HOLD',failed_stage:'commit',commit_attempted:true,commit_acknowledged:false,independent_schema_verified:true,observed_state:'expected_schema_only'});

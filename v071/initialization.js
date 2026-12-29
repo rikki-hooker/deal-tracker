@@ -366,4 +366,9 @@ async function liveCLI(){
  finally{raw='';if(opts)opts.password=''}
 }
 if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));process.exitCode=r.result==='LIVE_SCHEMA_ONLY_PASS'?0:1}).catch(()=>{console.log(JSON.stringify(hold('live execution stopped')));process.exitCode=1});
-module.exports={initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};
+async function inspectInitializedSchema(c){
+ assert.equal((await c.query("SELECT current_setting('transaction_read_only') AS mode")).rows[0].mode,'on');
+ const grantor=await bootstrap(c);assert.equal(grantor,'cloud_admin');const current=await baseline(c);
+ assert.equal(defaultPrivilegesAllowed(current.defaults),true);return state(c,grantor,current.defaults);
+}
+module.exports={inspectInitializedSchema,initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};
