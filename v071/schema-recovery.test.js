@@ -6,3 +6,5 @@ test('passfile escaping and exact role reconstruction',()=>{a.equal(R.escapePass
 test('fingerprint handles JSON dates and object key order, never ignores array values',()=>{a.equal(R.fingerprint({b:2,a:new Date(0)}),R.fingerprint({a:new Date(0).toISOString(),b:2}));a.notEqual(R.fingerprint([1,2]),R.fingerprint([2,1]))});
 
 test('exactly one predefined public schema TOC entry skipped; ACL and objects retained',()=>{const s='5; 2615 2200 SCHEMA - public pg_database_owner\n100; 0 0 ACL - SCHEMA public pg_database_owner\n8; 1259 999 TABLE public fixture neondb_owner\n';a.equal(R.restoreList(s),';'+s);a.throws(()=>R.restoreList(''));a.throws(()=>R.restoreList(s+s));});
+
+test('ACL entry order canonicalization preserves all permissions and grant options',()=>{const a1={acl:'{owner=arwd/owner,tracker_runtime=r/owner}'},a2={acl:'{tracker_runtime=r/owner,owner=arwd/owner}'};a.equal(R.fingerprint(a1),R.fingerprint(a2));a.notEqual(R.fingerprint(a1),R.fingerprint({acl:'{tracker_runtime=r*/owner,owner=arwd/owner}'}));a.notEqual(R.fingerprint(a1),R.fingerprint({acl:'{tracker_runtime=r/other,owner=arwd/owner}'}));});

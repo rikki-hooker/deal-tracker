@@ -22,7 +22,10 @@ function createRoles(st){
  return `CREATE ROLE neon_superuser NOLOGIN; CREATE ROLE ${owner} LOGIN NOSUPERUSER CREATEROLE BYPASSRLS;\n`+roles.map(r=>`CREATE ROLE ${r} NOLOGIN NOSUPERUSER NOBYPASSRLS;`).join('\n')+'\n'+membership.map(x=>`GRANT ${x.role} TO ${owner} WITH ${flags(x)};`).join('\n')+`\nCREATE DATABASE ${db} OWNER ${owner} TEMPLATE template0;`;
 }
 function restoreList(list){let hits=0;const lines=list.split('\n').map(line=>{if(/^\d+;\s+\d+\s+\d+\s+SCHEMA - public(?:\s|$)/.test(line)){hits++;return ';'+line}return line});a.equal(hits,1);return lines.join('\n')}
-function canonical(x){if(Array.isArray(x))return x.map(canonical);if(x instanceof Date)return x.toISOString();if(x&&typeof x==='object')return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])]));return x}
+function canonical(x,key){if(Array.isArray(x))return x.map(v=>canonical(v));if(x instanceof Date)return x.toISOString();if(x&&typeof x==='object')return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k],k)]));
+ // ACL array order is not a privilege. Sort complete entries only for the
+ // validated simple identifiers; preserve every grantor, grantee and option.
+ if(['acl','raw_acl','public_acl'].includes(key)&&typeof x==='string'&&/^\{(?:[a-zA-Z0-9_*=\/]+(?:,[a-zA-Z0-9_*=\/]+)*)?\}$/.test(x))return '{'+x.slice(1,-1).split(',').sort().join(',')+'}';return x}
 function fingerprint(x){return A.sha(JSON.stringify(canonical(x)))}
 async function observer(opts){const {Client}=require('pg'),c=new Client(opts);c.on('error',()=>{});try{await c.connect();await c.query('SET default_transaction_read_only=on; SET search_path=pg_catalog,public');return c}catch(e){await c.end().catch(()=>{});throw e}}
 async function capture(c){await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL idle_in_transaction_session_timeout='120s'; SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='2s'");return I.inspectInitializedSchema(c)}
