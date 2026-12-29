@@ -4,8 +4,13 @@
   },
   "rewrites": [
     {
-      "source": "/embedded",
-      "destination": "/api/embedded"
+      "source": "/:path*",
+      "destination": "/api/tracker"
     }
-  ]
+  ],
+  "functions": {
+    "api/tracker.mjs": {
+      "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json}"
+    }
+  }
 }

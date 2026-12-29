@@ -42,8 +42,8 @@ function page(file,type,frame='none'){
  const body=(Array.isArray(file)?file:[file]).map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n;\n');
  return new Response(body,{headers:{...baseHeaders,'Content-Type':type,'Content-Security-Policy':"default-src 'none'; script-src 'self'"+(frame==='none'?'':' https://eia.followupboss.com')+"; style-src 'self'; connect-src 'self'; frame-ancestors "+(frame==='none'?"'none'":frame)+"; base-uri 'none'; form-action 'none'; object-src 'none'"}});
 }
-function compose({mode,origin,frameOrigin,pilot,credentials,transport,system,systemKey,secret,authFactory,authPool,runtimePool,gatePool,rateKey,launchVault,repo,clock=Date.now,verifiedIngress=false,enabled=false}){
- if(mode!=='isolated-fixture'||process.env.GITHUB_ACTIONS!=='true'||new URL(origin).hostname!=='127.0.0.1'||new URL(origin).protocol!=='https:'||new URL(frameOrigin).origin!==frameOrigin||new URL(frameOrigin).protocol!=='https:'||new URL(frameOrigin).hostname!=='localhost')throw Error('Fixture only');
+// Shared route construction does not mount an endpoint or grant ingress authority.
+function buildBrowser({origin,frameOrigin,pilot,credentials,transport,system,systemKey,secret,authFactory,authPool,runtimePool,launchVault,repo,clock=Date.now}){
  const scope=boundedScope({pilot,credentials,transport,system,systemKey});
  const session=browserSession({origin,pool:authPool,launchVault,authFactory:states=>authFactory(states,scope.member),storageFactory:auth=>scopedStorage(runtimePool,auth,scope),ids:scope.ids,repo,fields,clock});
  const browser=async(req,key)=>{
@@ -64,6 +64,12 @@ function compose({mode,origin,frameOrigin,pilot,credentials,transport,system,sys
   }
   return session(req,key);
  };
+ return browser;
+}
+function compose(options){
+ const {mode,origin,frameOrigin,rateKey,gatePool,authPool,runtimePool,verifiedIngress=false,enabled=false}=options;
+ if(mode!=='isolated-fixture'||process.env.GITHUB_ACTIONS!=='true'||new URL(origin).hostname!=='127.0.0.1'||new URL(origin).protocol!=='https:'||new URL(frameOrigin).origin!==frameOrigin||new URL(frameOrigin).protocol!=='https:'||new URL(frameOrigin).hostname!=='localhost')throw Error('Fixture only');
+ const browser=buildBrowser(options);
  return readinessCandidate({origin,frameOrigin,rateKey,browser,gatePool,authPool,runtimePool,maxActive:2,enabled,verifiedIngress});
 }
-module.exports={boundedScope,scopedStorage,compose};
+module.exports={boundedScope,scopedStorage,buildBrowser,compose};
