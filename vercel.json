@@ -4,6 +4,10 @@
   },
   "rewrites": [
     {
+      "source": "/",
+      "destination": "/api/tracker"
+    },
+    {
       "source": "/:path*",
       "destination": "/api/tracker"
     }

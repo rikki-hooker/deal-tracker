@@ -84,7 +84,9 @@ test('Vercel build publishes only a fixed nonempty placeholder; its URL redirect
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
  const cfg=require('../vercel.json');
  assert.equal(cfg.git.deploymentEnabled,false);
- assert.deepEqual(cfg.rewrites,[{source:'/:path*',destination:'/api/tracker'}]);
+ // Hosted Vercel returned a platform 404 for '/' with only the wildcard.
+ // Require an explicit root match first; keep all other routing unchanged.
+ assert.deepEqual(cfg.rewrites,[{source:'/',destination:'/api/tracker'},{source:'/:path*',destination:'/api/tracker'}]);
  assert.deepEqual(cfg.redirects,[{source:'/tracker-build-placeholder.txt',destination:'/api/tracker',permanent:false}]);
  assert.equal(cfg.outputDirectory,'vercel-preview-static');
  assert.equal(cfg.buildCommand,'node v073/prepare-static-output.js');
