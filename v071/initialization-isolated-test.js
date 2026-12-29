@@ -65,12 +65,16 @@ async function main(){
   // reconstruction and full parity on a separate disposable PG18 cluster.
   const {Client}=require('pg');
   async function open(resource,database){const c=new Client({host:resource.socketDir,port:5432,user:'neondb_owner',database,ssl:false,connectionTimeoutMillis:5000});await c.connect();await c.query('SET search_path=pg_catalog,public; BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');return c}
+  console.log("Recovery fixture: source observation and snapshot");
   let original,dump,src=await open(first,db);
   try{original=await inspectInitializedSchema(src);const snap=(await src.query('SELECT pg_export_snapshot() AS snap')).rows[0].snap;
    dump=docker(['exec',first.name,'pg_dump','-U','neondb_owner','-d',db,'-Fc','--schema=public','--snapshot='+snap]);
   }finally{await src.end()}
+  console.log("Recovery fixture: create private restore target and roles");
   const restored=await start(false);psql(restored.name,recovery.createRoles(original));
+  console.log("Recovery fixture: restoring snapshot");
   docker(['exec','-i',restored.name,'pg_restore','-U','cloud_admin','-d','tracker_recovery_only','--exit-on-error','--single-transaction'],dump);
+  console.log("Recovery fixture: comparing restored inventory");
   const dest=await open(restored,'tracker_recovery_only');
   try{const actual=await inspectInitializedSchema(dest);for(const k of Object.keys(original))assert.equal(recovery.fingerprint(actual[k]),recovery.fingerprint(original[k]),'restored parity '+k);assert.equal(recovery.fingerprint(actual),recovery.fingerprint(original))}finally{await dest.end();dump.fill(0)}
   console.log('PASS: actual initialized schema-only snapshot dump and independent complete restored parity');
@@ -100,4 +104,4 @@ async function main(){
   console.log('PASS: all temporary initializer containers and private socket directories removed');
  }
 }
-main().catch(e=>{console.error('Isolated initializer acceptance HOLD: '+(e.code==='ERR_ASSERTION'?e.message:'fixture setup or execution failure ('+(typeof e.code==='string'&&/^[A-Z_0-9]+$/.test(e.code)?e.code:'unknown')+')'));process.exitCode=1});
+main().catch(e=>{if(e.stderr)console.error(String(e.stderr).slice(0,1600));else console.error(String(e.stack||e.message).slice(0,1600));console.error('Isolated initializer acceptance HOLD: '+(e.code==='ERR_ASSERTION'?e.message:'fixture setup or execution failure ('+(typeof e.code==='string'&&/^[A-Z_0-9]+$/.test(e.code)?e.code:'unknown')+')'));process.exitCode=1});
