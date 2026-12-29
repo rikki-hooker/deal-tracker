@@ -369,6 +369,13 @@ if(require.main===module)liveCLI().then(r=>{console.log(JSON.stringify(r));proce
 async function inspectInitializedSchema(c){
  assert.equal((await c.query("SELECT current_setting('transaction_read_only') AS mode")).rows[0].mode,'on');
  const grantor=await bootstrap(c);assert.equal(grantor,'cloud_admin');const current=await baseline(c);
- assert.equal(defaultPrivilegesAllowed(current.defaults),true);return state(c,grantor,current.defaults);
+ assert.equal(defaultPrivilegesAllowed(current.defaults),true);
+ const observed=await state(c,grantor,current.defaults);
+ // pg_dump may omit an explicitly stored owner-only ACL identical to the
+ // PostgreSQL default. Compare effective ACL entries from the catalog, not
+ // NULL versus explicit representation; every grant and grant option stays.
+ const acl=(await c.query("SELECT relname AS name, coalesce(relacl,acldefault('r',relowner))::text AS acl FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' ORDER BY relname")).rows;
+ assert.equal(acl.length,tableNames.length);for(const r of observed.relations)if(r.relkind==='r'){const e=acl.find(x=>x.name===r.name);assert.ok(e&&e.acl);r.acl=e.acl}
+ return observed;
 }
 module.exports={inspectInitializedSchema,initializeIsolated,digest,LIVE_EXECUTION_ENABLED,readiness,inventoryReport,inventoryBlockers,defaultPrivilegesAllowed};
