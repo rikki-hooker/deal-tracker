@@ -35,6 +35,9 @@ async function restore(root,archive,key,source){
   a.equal(psql(socket,"SELECT inet_client_addr() IS NULL AND current_user='cloud_admin' AND current_setting('listen_addresses')=''"),'t');
   psql(socket,createRoles(source));
   a.equal(psql(socket,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace",db),'0');
+  // A schema-filtered dump includes CREATE SCHEMA public. Remove only the
+  // empty default schema on this just-created, socket-only restore target.
+  psql(socket,'DROP SCHEMA public RESTRICT;',db);
   const recovered=B.open(archive,key);a.equal(fingerprint(JSON.parse(recovered.roles.toString())),fingerprint(source));
   try{run('pg_restore',['-w','--exit-on-error','--single-transaction','--dbname='+db],localEnvironment(socket),recovered.dump)}finally{recovered.dump.fill(0);recovered.roles.fill(0)}
   c=await observer({host:socket,port:5432,user:owner,database:db,ssl:false,connectionTimeoutMillis:5000,query_timeout:15000});

@@ -72,6 +72,8 @@ async function main(){
   }finally{await src.end()}
   console.log("Recovery fixture: create private restore target and roles");
   const restored=await start(false);psql(restored.name,recovery.createRoles(original));
+  assert.equal(psql(restored.name,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace",'tracker_recovery_only'),'0');
+  psql(restored.name,'DROP SCHEMA public RESTRICT;','tracker_recovery_only');
   console.log("Recovery fixture: restoring snapshot");
   docker(['exec','-i',restored.name,'pg_restore','-U','cloud_admin','-d','tracker_recovery_only','--exit-on-error','--single-transaction'],dump);
   console.log("Recovery fixture: comparing restored inventory");
