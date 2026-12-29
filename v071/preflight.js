@@ -87,4 +87,4 @@ async function main(){
  console.log('V0.7.1 Neon read-only preflight passed; schema initialization remains on hold.');
 }
 if(require.main===module)main().catch(e=>{console.error(e.message.startsWith('Preflight failed at ')?e.message:'Preflight stopped: invalid input or local prerequisite');process.exitCode=1});
-module.exports={connectionOptions,checkIdentity,checkClientTLS,probe};
+module.exports={connectionOptions,identitySQL,checkIdentity,checkClientTLS,probe};

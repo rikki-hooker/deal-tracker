@@ -17,5 +17,7 @@ jobs:
           node-version: '22'
       - name: Confirm no automatic deployment or preview activation
         run: node -e "const a=require('node:assert/strict');a.equal(require('./vercel.json').git.deploymentEnabled,false);a.equal(require('./v073/activation.json'),null)"
+      - name: Recovery identity-query export regression (offline)
+        run: node --test v071/schema-recovery.test.js
       - run: node --test v072/hosted.test.js v073/preview.test.js
       - run: node v070/scope-test.js

@@ -8,3 +8,7 @@ test('fingerprint handles JSON dates and object key order, never ignores array v
 test('exactly one predefined public schema TOC entry skipped; ACL and objects retained',()=>{const s='5; 2615 2200 SCHEMA - public pg_database_owner\n100; 0 0 ACL - SCHEMA public pg_database_owner\n8; 1259 999 TABLE public fixture neondb_owner\n';a.equal(R.restoreList(s),';'+s);a.throws(()=>R.restoreList(''));a.throws(()=>R.restoreList(s+s));});
 
 test('ACL entry order canonicalization preserves all permissions and grant options',()=>{const a1={acl:'{owner=arwd/owner,tracker_runtime=r/owner}'},a2={acl:'{tracker_runtime=r/owner,owner=arwd/owner}'};a.equal(R.fingerprint(a1),R.fingerprint(a2));a.notEqual(R.fingerprint(a1),R.fingerprint({acl:'{tracker_runtime=r*/owner,owner=arwd/owner}'}));a.notEqual(R.fingerprint(a1),R.fingerprint({acl:'{tracker_runtime=r/other,owner=arwd/owner}'}));});
+
+// Recovery calls this exported SELECT after TLS verification. An undefined value
+// causes pg.Client.query to fail before any snapshot is captured.
+test('recovery identity query is exported for direct read-only verification',()=>{const P=require('./preflight');a.equal(typeof P.identitySQL,'string');a.match(P.identitySQL,/^SELECT current_database\(\) AS db/);a.match(P.identitySQL,/r\.rolbypassrls/);a.match(P.identitySQL,/ AS neon_superuser/);a.match(P.identitySQL,/FROM pg_roles r WHERE r\.rolname=current_user$/);a(!P.identitySQL.includes(';'));});
