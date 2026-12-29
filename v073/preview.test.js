@@ -27,7 +27,7 @@ test('approval defaults held, exact evidence, budget and bounded expiry required
 test('held tracked record and invalid ingress do not read env or create pools',async()=>{
  const forbidden=()=>assert.fail('Unexpected initialization');
  const handler=createPreviewHandler({review:require('./activation.json'),env:forbidden,Pool:forbidden,send:forbidden,clock:()=>now});
- for(const p of ['/','/index.html','/workspace','/oauth/callback','/api/tracker','/demo-data.json','/engine.js','/unknown']){
+ for(const p of ['/','/index.html','/workspace','/oauth/callback','/api/tracker','/demo-data.json','/engine.js','/tracker-build-placeholder.txt','/unknown']){
   const response=await handler(request(p));assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'Unavailable'});
  }
  const candidate=createPreviewHandler({review,env:forbidden,Pool:forbidden,send:forbidden,clock:()=>now});
@@ -80,11 +80,12 @@ test('accepts observed provider-generated password format only on pinned Neon UR
  assert.throws(()=>parseConfig({...env,TRACKER_DB_GATE_URL:gate,TRACKER_AUTH_DATABASE_URL:auth},review,now));
 });
 
-test('Vercel build exposes no static demo or repo files before the held rewrite',()=>{
+test('Vercel build publishes only a fixed nonempty placeholder; its URL redirects before static routing',()=>{
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
  const cfg=require('../vercel.json');
  assert.equal(cfg.git.deploymentEnabled,false);
  assert.deepEqual(cfg.rewrites,[{source:'/:path*',destination:'/api/tracker'}]);
+ assert.deepEqual(cfg.redirects,[{source:'/tracker-build-placeholder.txt',destination:'/api/tracker',permanent:false}]);
  assert.equal(cfg.outputDirectory,'vercel-preview-static');
  assert.equal(cfg.buildCommand,'node v073/prepare-static-output.js');
  assert.equal(require('./activation.json'),null);
@@ -98,12 +99,21 @@ test('Vercel build exposes no static demo or repo files before the held rewrite'
   const build=()=>spawnSync(cfg.buildCommand,{cwd:sandbox,shell:true,encoding:'utf8'});
   assert.equal(build().status,0);
   const output=path.join(sandbox,cfg.outputDirectory);
-  assert.deepEqual(fs.readdirSync(output),[]);
+  const marker=path.join(output,'tracker-build-placeholder.txt');
+  assert.deepEqual(fs.readdirSync(output),['tracker-build-placeholder.txt']);
+  assert.ok(fs.lstatSync(marker).isFile());
+  assert.equal(fs.readFileSync(marker,'utf8'),'Unavailable\n');
   assert.equal(fs.readFileSync(path.join(sandbox,'index.html'),'utf8'),'fictional legacy demo');
   assert.equal(build().status,0);
   fs.writeFileSync(path.join(output,'index.html'),'must not publish');
   assert.notEqual(build().status,0);
   fs.unlinkSync(path.join(output,'index.html'));
+  fs.writeFileSync(marker,'unexpected content');
+  assert.notEqual(build().status,0);
+  fs.unlinkSync(marker);
+  fs.symlinkSync(path.join(sandbox,'index.html'),marker);
+  assert.notEqual(build().status,0);
+  fs.unlinkSync(marker);
   fs.rmdirSync(output);
   fs.symlinkSync(sandbox,output,'dir');
   assert.notEqual(build().status,0);

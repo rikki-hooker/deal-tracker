@@ -14,5 +14,12 @@
     }
   },
   "buildCommand": "node v073/prepare-static-output.js",
-  "outputDirectory": "vercel-preview-static"
+  "outputDirectory": "vercel-preview-static",
+  "redirects": [
+    {
+      "source": "/tracker-build-placeholder.txt",
+      "destination": "/api/tracker",
+      "permanent": false
+    }
+  ]
 }
