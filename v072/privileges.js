@@ -11,14 +11,18 @@ const allowed={
  runtime:{transaction_records:['SELECT'],transaction_access:['SELECT'],transaction_audit:['SELECT'],tracker_release_gate:['SELECT']},
  auth:{tracker_replays:['INSERT'],tracker_bootstrap_proofs:['INSERT'],tracker_rate_windows:['SELECT','INSERT','UPDATE','DELETE'],tracker_oauth_states:['SELECT','INSERT','DELETE'],tracker_oauth_tokens:['SELECT','INSERT','UPDATE','DELETE'],tracker_sessions:['SELECT','INSERT','DELETE'],tracker_challenges:['SELECT','INSERT','DELETE'],tracker_disabled_grants:['SELECT','INSERT'],tracker_browser_handoffs:['SELECT','INSERT','UPDATE','DELETE'],tracker_release_gate:['SELECT']}
 };
-async function roleProbe(pool,role){
- if(!expected[role])return false;
+async function roleProbe(pool,role,{state='dark',connectionLimits,connectionBudget}={}){
+ if(!Object.hasOwn(expected,role)||!['dark','ready'].includes(state))return false;
  let c;try{
  c=await pool.connect();
  // Client-to-Neon TLS is checked on checkout, not by backend pg_stat_ssl.
  checkClientTLS(c,TARGET.host);
  const {identitySQL}=require('./neon-runtime');
- checkIdentity((await c.query(identitySQL)).rows[0],role);
+ checkIdentity((await c.query(identitySQL)).rows[0],role,connectionLimits?.[role]);
+ if(connectionBudget!==undefined){
+  const b=(await c.query("SELECT current_setting('max_connections')::int AS max, current_setting('superuser_reserved_connections')::int AS super_reserved, current_setting('reserved_connections')::int AS reserved")).rows[0];
+  if(!b||![b.max,b.super_reserved,b.reserved,connectionBudget].every(Number.isSafeInteger)||b.max-b.super_reserved-b.reserved<connectionBudget)return false;
+ }
  const members=(await c.query("SELECT rolname FROM pg_roles WHERE rolname<>current_user AND pg_has_role(current_user,oid,'MEMBER') ORDER BY rolname")).rows.map(r=>r.rolname);
  if(JSON.stringify(members)!==JSON.stringify(expected[role]))return false;
  const matrix=(await c.query(`SELECT t,p,has_table_privilege(current_user,'public.'||t,p) AS granted
@@ -49,8 +53,13 @@ async function roleProbe(pool,role){
  WHERE n.nspname='public' AND NOT t.tgisinternal`)).rows;
  if(triggers.length!==1||triggers[0].name!=='tracker_audit'||triggers[0].enabled!=='O'||triggers[0].fn!=='tracker_audit_change')return false;
  const g=await c.query('SELECT enabled,draining FROM public.tracker_release_gate WHERE id=1');
- return g.rowCount===1&&g.rows[0].enabled===false&&g.rows[0].draining===true;
+ if(g.rowCount!==1)return false;
+ const row=g.rows[0];
+ // Dark is the existing pre-activation check. Ready permits a cold start
+ // in any valid gate state; per-request shared admission still denies OFF.
+ return state==='dark'?row.enabled===false&&row.draining===true:
+ typeof row.enabled==='boolean'&&typeof row.draining==='boolean'&&!(row.enabled&&row.draining);
  }catch{return false}finally{if(c)c.release()}
 }
-async function probe(pools){return (await Promise.all(Object.keys(expected).map(r=>roleProbe(pools[r],r)))).every(Boolean)}
+async function probe(pools,options){return (await Promise.all(Object.keys(expected).map(r=>roleProbe(pools[r],r,options)))).every(Boolean)}
 module.exports={roleProbe,probe};

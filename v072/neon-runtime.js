@@ -27,27 +27,29 @@ function options(raw,role){
 }
 const identitySQL=`SELECT current_database() AS db,current_user AS login,session_user AS session,
  current_setting('server_version_num')::int AS version_num,
- r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolinherit,r.rolcanlogin,
+ r.rolsuper,r.rolbypassrls,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolinherit,r.rolcanlogin,r.rolconnlimit,
  has_schema_privilege(current_user,'public','CREATE') AS schema_create,
  has_schema_privilege(current_user,'public','USAGE') AS schema_usage,
  pg_has_role(current_user,'neon_superuser','MEMBER') AS neon_superuser
  FROM pg_roles r WHERE r.rolname=current_user`;
-function checkIdentity(x,role){
+function checkIdentity(x,role,connectionLimit){
  if(!x||x.db!==TARGET.database||x.login!==ROLES[role]||x.session!==x.login||
   !Number.isSafeInteger(x.version_num)||x.version_num<180000||x.version_num>=190000||
   x.rolsuper!==false||x.rolbypassrls!==false||x.rolcreaterole!==false||x.rolcreatedb!==false||
   x.rolreplication!==false||x.rolinherit!==true||x.rolcanlogin!==true||
-  x.schema_create!==false||x.schema_usage!==true||x.neon_superuser!==false)throw unavailable();
+  x.schema_create!==false||x.schema_usage!==true||x.neon_superuser!==false||
+  (connectionLimit!==undefined&&x.rolconnlimit!==connectionLimit))throw unavailable();
 }
-async function checkedConnect(pool,role){
+async function checkedConnect(pool,role,connectionLimit){
  let c;try{
   c=await pool.connect(); checkClientTLS(c,TARGET.host);
-  const x=(await c.query(identitySQL)).rows[0];checkIdentity(x,role);
+  const x=(await c.query(identitySQL)).rows[0];checkIdentity(x,role,connectionLimit);
   return c;
  }catch{if(c)c.release(true);throw unavailable()}
 }
-function createPools(urls,Pool){
+function createPools(urls,Pool,connectionLimits){
  if(typeof Pool!=='function'||!urls||Object.keys(urls).sort().join(',')!=='auth,gate,runtime')throw unavailable();
+ if(connectionLimits!==undefined&&(!connectionLimits||Object.keys(connectionLimits).sort().join(',')!=='auth,gate,runtime'||Object.keys(ROLES).some(r=>!Number.isSafeInteger(connectionLimits[r])||connectionLimits[r]<LIMITS[r]||connectionLimits[r]>2*LIMITS[r])))throw unavailable();
  const configs=Object.fromEntries(Object.keys(ROLES).map(r=>[r,options(urls[r],r)]));
  if(new Set(Object.values(configs).map(c=>c.password)).size!==3)throw unavailable();
  const raw={};try{
@@ -55,8 +57,8 @@ function createPools(urls,Pool){
  }catch{for(const p of Object.values(raw))void p.end().catch(()=>{});throw unavailable()}
  const pools=Object.fromEntries(Object.entries(raw).map(([role,pool])=>[role,Object.freeze({
   options:Object.freeze({max:LIMITS[role],connectionTimeoutMillis:1500}),
-  connect:()=>checkedConnect(pool,role),
-  async query(...args){const c=await checkedConnect(pool,role);let discard=false;try{return await c.query(...args)}catch{discard=true;throw unavailable()}finally{c.release(discard)}}
+  connect:()=>checkedConnect(pool,role,connectionLimits?.[role]),
+  async query(...args){const c=await checkedConnect(pool,role,connectionLimits?.[role]);let discard=false;try{return await c.query(...args)}catch{discard=true;throw unavailable()}finally{c.release(discard)}}
  })]));
  return {pools,close:()=>Promise.allSettled(Object.values(raw).map(p=>p.end()))};
 }
