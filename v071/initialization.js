@@ -343,9 +343,12 @@ async function liveCLI(){
   stage='private stdin transport';approval.assertPrivateStdin();
   stage='approval argument';assert.equal(process.argv.length,4);assert.equal(process.argv[2],'--approval');
   stage='unexpected PG environment';assert.equal(Object.keys(process.env).some(k=>/^PG[A-Z_]/.test(k)),false);
-  stage='pinned migrations or reviewed release';const run=prepare(),r=approval.validateRelease(approval.RELEASE,{digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]});
-  stage='reviewed checkout';approval.verifyCheckout(r);
-  stage='existing attempt receipt';approval.assertUnusedReceipt(r.approval_id);
+  stage='pinned migrations or reviewed release';const run=prepare(),bindings={digest:digest(run),hashes:approval.sourceHashes(),approvalId:process.argv[3]};
+  const reviewed=approval.validateLocalReview(approval.RELEASE,bindings);
+  stage='reviewed checkout';approval.verifyCheckout(reviewed);
+  stage='existing attempt receipt';approval.assertUnusedReceipt(reviewed.approval_id);
+  stage='explicit local confirmation';const phrase=approval.readLocalConfirmation();
+  const r=approval.activateLocalRelease(reviewed,bindings,phrase);
   stage='private stdin read';for await(const chunk of process.stdin){raw+=chunk;assert.ok(raw.length<=4096)}
   stage='direct connection validation';opts=approval.directOptions(raw);
   // Fresh independent read-only snapshots are required before the write receipt.

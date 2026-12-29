@@ -7,25 +7,24 @@ const clear=()=>execFileSync('/usr/bin/pbcopy',[],{input:'',timeout:5000,stdio:[
 const copy=()=>execFileSync('/usr/bin/pbpaste',[],{encoding:'utf8',maxBuffer:4096,timeout:5000,stdio:['ignore','pipe','ignore']});
 async function main(){
  if(!I.LIVE_EXECUTION_ENABLED||!A.RELEASE)return stop('live execution disabled; separate reviewed activation required');
- if(process.platform!=='darwin'||process.env.GITHUB_ACTIONS!==undefined||Number(process.versions.node.split('.')[0])!==22||process.argv.length!==2||!process.stdin.isTTY)return stop('Mac Node 22 interactive prerequisite');
+ if(process.platform!=='darwin'||process.env.GITHUB_ACTIONS!==undefined||Number(process.versions.node.split('.')[0])!==22||process.argv.length!==2||!process.stdin.isTTY||!process.stdout.isTTY)return stop('Mac Node 22 interactive prerequisite');
  let r,raw='',launched=false,stage='release validity';
  try{
-  if(Date.now()>=A.RELEASE.expires_at)return stop('release expired; request reviewed renewal');
-  r=A.validateRelease(A.RELEASE,{digest:I.digest(),hashes:A.sourceHashes(),approvalId:A.RELEASE.approval_id});
+  r=A.validateLocalReview(A.RELEASE,{digest:I.digest(),hashes:A.sourceHashes(),approvalId:A.RELEASE.approval_id});
   stage='reviewed checkout';A.verifyCheckout(r);
   stage='existing attempt receipt';A.assertUnusedReceipt(r.approval_id);
   stage='locked dependency prerequisite';require.resolve('pg');
  }catch{return stop(stage)}
  try{
   clear();
-  console.log('SCHEMA ONLY: no customer data or production connection. Copy the NEW direct Neon connection string with pooling OFF. Do not paste. Waiting up to 2 minutes.');
+  console.log('SCHEMA ONLY: no customer data or production connection. Copy the NEW direct Neon connection string with pooling OFF. Do not paste. Waiting up to 2 minutes. You will then be asked for one explicit confirmation.');
   const deadline=Date.now()+120000;
   while(Date.now()<deadline){raw=copy();if(raw.trim())break;await new Promise(r=>setTimeout(r,1000))}
   if(!raw.trim())return stop('clipboard empty; no new copy received within 2 minutes');
   clear();
   const problem=A.directInputProblem(raw);if(problem)return stop(problem);
   launched=true;
-  const child=spawnSync(process.execPath,[join(__dirname,'initialization.js'),'--approval',r.approval_id],{input:raw,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:require('node:os').homedir()},encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:300000,maxBuffer:65536});
+  const child=spawnSync(process.execPath,[join(__dirname,'initialization.js'),'--approval',r.approval_id],{input:raw,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:require('node:os').homedir()},encoding:'utf8',stdio:['pipe','pipe','pipe',0,1],timeout:300000,maxBuffer:65536});
   raw='';
   if(child.error||child.status===null)return stop('initializer response unavailable; do not retry',true);
   let result;

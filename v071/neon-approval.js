@@ -20,6 +20,31 @@ function validateRelease(r,{digest,hashes,now=Date.now(),approvalId}){
  assert.deepEqual(r.attestations,{free_plan:true,no_connected_vercel_projects:true,auth_disabled:true,data_api_disabled:true,rotated_credential:true,recovery_verified:true,fictional_only:true});
  return r;
 }
+// The reviewed record is permission to request fresh explicit local confirmation,
+// not a permanent write authorization. The original receipt is never replaced.
+const LOCAL_MODE='interactive-local-confirmation-v1',CONFIRM_PHRASE='INITIALIZE TEST SCHEMA';
+function validateLocalReview(r,args){
+ const now=args.now??Date.now();
+ validateRelease(r,{...args,now:r?.issued_at});
+ assert.equal(r.activation_mode,LOCAL_MODE);
+ assert.ok(Number.isSafeInteger(r.reviewed_at)&&Number.isSafeInteger(r.review_not_after));
+ assert.ok(r.reviewed_at<=now&&now<r.review_not_after&&r.review_not_after-r.reviewed_at<=7*24*60*60*1000);
+ return r;
+}
+function activateLocalRelease(r,args,phrase){
+ const now=args.now??Date.now();validateLocalReview(r,{...args,now});
+ assert.equal(phrase,CONFIRM_PHRASE);
+ return validateRelease({...r,issued_at:now,expires_at:Math.min(now+6*60*60*1000,r.review_not_after)},{...args,now});
+}
+// The child's credential stdin is a private pipe. Separate inherited terminal
+// descriptors require a real interactive operator, not credential text or env.
+function readLocalConfirmation(inputFd=3,outputFd=4){
+ const tty=require('node:tty');assert.ok(tty.isatty(inputFd)&&tty.isatty(outputFd));
+ fs.writeSync(outputFd,"\nConfirm the isolated Neon Free testing project is unchanged: no Vercel connection, Auth/Data API off, rotated credential and recovery available. No client data.\nType "+CONFIRM_PHRASE+" and press Return (do not paste credentials): ");
+ let line='';const b=Buffer.alloc(1);
+ for(let i=0;i<80;i++){assert.equal(fs.readSync(inputFd,b,0,1,null),1);if(b[0]===10||b[0]===13)return line;line+=String.fromCharCode(b[0])}
+ assert.fail('confirmation too long');
+}
 // A local record alone cannot authorize. Confirm it is tracked at HEAD, and
 // every bound source is exactly the reviewed Git candidate (no mutable branch lookup).
 function verifyCheckout(r,root=path.resolve(__dirname,'..')){
@@ -78,4 +103,4 @@ function privateAttempt(id){
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,assertUnusedReceipt,assertReadinessMatches,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,validateLocalReview,activateLocalRelease,readLocalConfirmation,LOCAL_MODE,CONFIRM_PHRASE,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,assertUnusedReceipt,assertReadinessMatches,privateAttempt};

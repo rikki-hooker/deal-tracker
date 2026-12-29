@@ -102,3 +102,22 @@ test('receipt precheck refuses previous receipt and unsafe directory without mod
  const fs=require('node:fs'),os=require('node:os');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'tracker-receipt-'));
  try{fs.chmodSync(dir,0o700);A.assertUnusedReceipt(h,dir);const receipt=path.join(dir,h+'.attempt');fs.writeFileSync(receipt,'fixture');assert.throws(()=>A.assertUnusedReceipt(h,dir));assert.equal(fs.readFileSync(receipt,'utf8'),'fixture');fs.chmodSync(dir,0o755);assert.throws(()=>A.assertUnusedReceipt(h,dir));}finally{fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+test('local confirmation opens a fresh bounded window only for reviewed exact scope and receipt',()=>{
+ const review={...good,activation_mode:A.LOCAL_MODE,reviewed_at:now-500,review_not_after:now+7*24*60*60*1000-500};
+ const later={...args,now:now+2*3600000};
+ const active=A.activateLocalRelease(review,later,A.CONFIRM_PHRASE);
+ assert.equal(active.approval_id,review.approval_id);assert.equal(active.baseline_fingerprint,review.baseline_fingerprint);assert.equal(active.issued_at,later.now);assert.equal(active.expires_at,later.now+6*3600000);
+ assert.throws(()=>A.activateLocalRelease(review,later,'yes'));
+ assert.throws(()=>A.activateLocalRelease(good,later,A.CONFIRM_PHRASE));
+ assert.throws(()=>A.activateLocalRelease(review,{...later,now:review.review_not_after},A.CONFIRM_PHRASE));
+ assert.throws(()=>A.activateLocalRelease({...review,target:{...review.target,host:'elsewhere'}},later,A.CONFIRM_PHRASE));
+ assert.throws(()=>A.readLocalConfirmation(0,1));
+});
+
+test('spawned child receives real separate interactive terminal confirmation, never credential stdin', {skip:process.platform!=='linux'},()=>{
+ const runner="const s=require('node:child_process').spawnSync(process.execPath,['-e',\"const A=require('./v071/neon-approval');console.log(A.readLocalConfirmation()===A.CONFIRM_PHRASE?'CONFIRM_OK':'CONFIRM_REJECTED')\"],{input:'fictional-credential',stdio:['pipe','pipe','pipe',0,1],encoding:'utf8',timeout:5000});process.stdout.write(s.stdout);process.exitCode=s.status||0";
+ const shellQuote=v=>"'"+v.replaceAll("'","'\\''")+"'";
+ const child=spawnSync('script',['-q','-e','-c',shellQuote(process.execPath)+' -e '+shellQuote(runner),'/dev/null'],{cwd:path.resolve(__dirname,'..'),input:A.CONFIRM_PHRASE+'\n',encoding:'utf8',timeout:10000});
+ assert.equal(child.status,0);assert.ok(child.stdout.includes('CONFIRM_OK'));assert.ok(!child.stdout.includes('fictional-credential'));
+});
