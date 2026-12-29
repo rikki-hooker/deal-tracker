@@ -24,7 +24,7 @@ async function main(){
   clear();
   const problem=A.directInputProblem(raw);if(problem)return stop(problem);
   launched=true;
-  const child=spawnSync(process.execPath,[join(__dirname,'initialization.js'),'--approval',r.approval_id],{input:raw,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:require('node:os').homedir()},encoding:'utf8',stdio:['pipe','pipe','pipe',0,1],timeout:300000,maxBuffer:65536});
+  const child=spawnSync(process.execPath,[join(__dirname,'initialization.js'),'--approval',r.approval_id],{input:raw,env:{PATH:process.env.PATH||'/usr/bin:/bin',HOME:require('node:os').homedir()},encoding:'utf8',stdio:['pipe','pipe','pipe',0,1],timeout:420000,maxBuffer:65536});
   raw='';
   if(child.error||child.status===null)return stop('initializer response unavailable; do not retry',true);
   let result;

@@ -121,3 +121,12 @@ test('spawned child receives real separate interactive terminal confirmation, ne
  const child=spawnSync('script',['-q','-e','-c',shellQuote(process.execPath)+' -e '+shellQuote(runner),'/dev/null'],{cwd:path.resolve(__dirname,'..'),input:A.CONFIRM_PHRASE+'\n',encoding:'utf8',timeout:10000});
  assert.equal(child.status,0);assert.ok(child.stdout.includes('CONFIRM_OK'));assert.ok(!child.stdout.includes('fictional-credential'));
 });
+
+test('nonblocking Mac confirmation waits for input, rejects EOF and times out safely',()=>{
+ const bytes=Buffer.from(A.CONFIRM_PHRASE+'\n');let index=0,calls=0,t=0;
+ const read=b=>{if(calls++<3)throw Object.assign(Error('fixture'),{code:['EAGAIN','EWOULDBLOCK','EINTR'][calls-1]});b[0]=bytes[index++];return 1};
+ assert.equal(A.readConfirmationLine(read,{now:()=>t,wait:ms=>{t+=ms},timeout:500}),A.CONFIRM_PHRASE);assert.equal(t,150);
+ t=0;assert.throws(()=>A.readConfirmationLine(()=>{throw Object.assign(Error('fixture'),{code:'EAGAIN'})},{now:()=>t,wait:ms=>{t+=ms},timeout:125}),/confirmation timed out/);assert.equal(t,125);
+ assert.throws(()=>A.readConfirmationLine(()=>0),{code:'ERR_ASSERTION'});
+ assert.throws(()=>A.readConfirmationLine(()=>{throw Object.assign(Error('fixture'),{code:'EIO'})}),{code:'EIO'});
+});

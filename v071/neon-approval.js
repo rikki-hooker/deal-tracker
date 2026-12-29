@@ -41,9 +41,23 @@ function activateLocalRelease(r,args,phrase){
 function readLocalConfirmation(inputFd=3,outputFd=4){
  const tty=require('node:tty');assert.ok(tty.isatty(inputFd)&&tty.isatty(outputFd));
  fs.writeSync(outputFd,"\nConfirm the isolated Neon Free testing project is unchanged: no Vercel connection, Auth/Data API off, rotated credential and recovery available. No client data.\nType "+CONFIRM_PHRASE+" and press Return (do not paste credentials): ");
- let line='';const b=Buffer.alloc(1);
- for(let i=0;i<80;i++){assert.equal(fs.readSync(inputFd,b,0,1,null),1);if(b[0]===10||b[0]===13)return line;line+=String.fromCharCode(b[0])}
- assert.fail('confirmation too long');
+ return readConfirmationLine(b=>fs.readSync(inputFd,b,0,1,null));
+}
+// macOS can mark inherited terminal descriptors nonblocking. Wait for input
+// instead of treating temporary EAGAIN/EWOULDBLOCK/EINTR as rejection.
+// Use a monotonic deadline; no unbounded spin, no connection before consent.
+function readConfirmationLine(read,{now=()=>performance.now(),wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),timeout=120000}={}){
+ const deadline=now()+timeout,b=Buffer.alloc(1);let line='';
+ while(now()<deadline&&line.length<80){
+  let n;
+  try{n=read(b)}catch(e){
+   if(!['EAGAIN','EWOULDBLOCK','EINTR'].includes(e?.code))throw e;
+   const left=deadline-now();if(left>0)wait(Math.min(50,left));continue;
+  }
+  assert.equal(n,1);if(b[0]===10||b[0]===13)return line;
+  line+=String.fromCharCode(b[0]);
+ }
+ assert.fail(now()>=deadline?'confirmation timed out':'confirmation too long');
 }
 // A local record alone cannot authorize. Confirm it is tracked at HEAD, and
 // every bound source is exactly the reviewed Git candidate (no mutable branch lookup).
@@ -103,4 +117,4 @@ function privateAttempt(id){
  const fd=fs.openSync(path.join(dir,id+'.attempt'),'wx',0o600);
  try{fs.writeFileSync(fd,new Date().toISOString()+'\n');fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
 }
-module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,validateLocalReview,activateLocalRelease,readLocalConfirmation,LOCAL_MODE,CONFIRM_PHRASE,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,assertUnusedReceipt,assertReadinessMatches,privateAttempt};
+module.exports={TARGET,RELEASE,scope,sha,sourceHashes,validateRelease,validateLocalReview,activateLocalRelease,readLocalConfirmation,readConfirmationLine,LOCAL_MODE,CONFIRM_PHRASE,verifyCheckout,assertPrivateStdin,directInputProblem,directOptions,assertUnusedReceipt,assertReadinessMatches,privateAttempt};
