@@ -12,5 +12,7 @@
     "api/tracker.mjs": {
       "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json,v073/activation.json}"
     }
-  }
+  },
+  "buildCommand": "node v073/prepare-static-output.js",
+  "outputDirectory": "vercel-preview-static"
 }

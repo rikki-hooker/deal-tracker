@@ -27,7 +27,9 @@ test('approval defaults held, exact evidence, budget and bounded expiry required
 test('held tracked record and invalid ingress do not read env or create pools',async()=>{
  const forbidden=()=>assert.fail('Unexpected initialization');
  const handler=createPreviewHandler({review:require('./activation.json'),env:forbidden,Pool:forbidden,send:forbidden,clock:()=>now});
- assert.equal((await handler(request())).status,503);
+ for(const p of ['/','/index.html','/workspace','/oauth/callback','/api/tracker','/demo-data.json','/engine.js','/unknown']){
+  const response=await handler(request(p));assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'Unavailable'});
+ }
  const candidate=createPreviewHandler({review,env:forbidden,Pool:forbidden,send:forbidden,clock:()=>now});
  assert.equal((await candidate(request('/workspace',{'x-forwarded-host':'wrong.example.com'}))).status,403);
  assert.equal((await candidate(request('/api/tracker'))).status,403);
@@ -76,4 +78,34 @@ test('accepts observed provider-generated password format only on pinned Neon UR
  for(const invalid of [gate.replace('npg_AbCdEf012345','arbitrary-short'),gate.replace(TARGET.host,'example.invalid'),gate.replace(ROLES.gate,ROLES.auth)])assert.throws(()=>parseConfig({...env,TRACKER_DB_GATE_URL:invalid},review,now));
  const auth=env.TRACKER_AUTH_DATABASE_URL.replace('fixture-password-only-auth','npg_AbCdEf012345');
  assert.throws(()=>parseConfig({...env,TRACKER_DB_GATE_URL:gate,TRACKER_AUTH_DATABASE_URL:auth},review,now));
+});
+
+test('Vercel build exposes no static demo or repo files before the held rewrite',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
+ const cfg=require('../vercel.json');
+ assert.equal(cfg.git.deploymentEnabled,false);
+ assert.deepEqual(cfg.rewrites,[{source:'/:path*',destination:'/api/tracker'}]);
+ assert.equal(cfg.outputDirectory,'vercel-preview-static');
+ assert.equal(cfg.buildCommand,'node v073/prepare-static-output.js');
+ assert.equal(require('./activation.json'),null);
+ const sandbox=fs.mkdtempSync(path.join(os.tmpdir(),'tracker-vercel-output-'));
+ try{
+  // Execute the real configured build script against a fictional checkout.
+  fs.mkdirSync(path.join(sandbox,'v073'));
+  fs.copyFileSync(path.join(__dirname,'prepare-static-output.js'),path.join(sandbox,'v073','prepare-static-output.js'));
+  fs.writeFileSync(path.join(sandbox,'index.html'),'fictional legacy demo');
+  fs.writeFileSync(path.join(sandbox,'demo-data.json'),'{}');
+  const build=()=>spawnSync(cfg.buildCommand,{cwd:sandbox,shell:true,encoding:'utf8'});
+  assert.equal(build().status,0);
+  const output=path.join(sandbox,cfg.outputDirectory);
+  assert.deepEqual(fs.readdirSync(output),[]);
+  assert.equal(fs.readFileSync(path.join(sandbox,'index.html'),'utf8'),'fictional legacy demo');
+  assert.equal(build().status,0);
+  fs.writeFileSync(path.join(output,'index.html'),'must not publish');
+  assert.notEqual(build().status,0);
+  fs.unlinkSync(path.join(output,'index.html'));
+  fs.rmdirSync(output);
+  fs.symlinkSync(sandbox,output,'dir');
+  assert.notEqual(build().status,0);
+ }finally{fs.rmSync(sandbox,{recursive:true,force:true})}
 });
