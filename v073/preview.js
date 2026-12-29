@@ -40,10 +40,12 @@ function parseConfig(env,review,now=Date.now()){
  const ids=Object.fromEntries([['accountId','FUB_ACCOUNT_ID'],['userId','FUB_PILOT_USER_ID'],['personId','FUB_PILOT_PERSON_ID'],['dealId','FUB_PILOT_DEAL_ID']].map(([k,n])=>{
   if(!/^[1-9]\d*$/.test(env[n])||!positive(Number(env[n]))||Number(env[n])!==r.pilot[k])throw bad();return [k,Number(env[n])];
  }));
+ const passwords=[];
  const urls=Object.fromEntries(Object.entries(DB_NAMES).map(([role,name])=>{
   const raw=env[name];const o=options(raw,role);
-  if(!approvedPasswordFormat(o.password))throw bad();return [role,raw];
+  if(!approvedPasswordFormat(o.password))throw bad();passwords.push(o.password);return [role,raw];
  }));
+ if(new Set(passwords).size!==3)throw bad();
  const config=checkConfig({mode:'hosted-candidate',origin:r.origin,frameOrigin:r.frameOrigin,pilot:ids,
  secret:env.FUB_EMBEDDED_APP_SECRET,system:env.FUB_SYSTEM,systemKey:env.FUB_SYSTEM_KEY,clientId:env.FUB_OAUTH_CLIENT_ID,clientSecret:env.FUB_OAUTH_CLIENT_SECRET,
  tokenKey:keys[0],rateKey:keys[1],launchKey:keys[2],verifiedIngress:true,connectionBudgetVerified:true,credentialRotationVerified:true,recoveryVerified:true,scopeReviewed:true,enabled:true});
