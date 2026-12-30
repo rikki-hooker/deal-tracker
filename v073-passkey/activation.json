@@ -13,17 +13,17 @@
   "issuedAt": 1798640826031,
   "expiresAt": 1798662426031,
   "evidence": {
-    "credentialRotation": "ebf12db1191fcca40230f5ed45a3287615ea5f7e92e1c0ee7e4ed697c24a3dc3",
+    "credentialRotation": "b496b273437ed37668feffbdadc6efb0586058321e9801d34285bbc5c3d6cea7",
     "recovery": "cb46c5e84111ec88fdcf2ebb55dcae83f29632b4f22e00c55fe975a2793f7008",
-    "ingress": "2b6b2d367e56c7a000198ef0fee4e71355e71993b47aa5ec529cdf19791a8568",
+    "ingress": "a2527d21a9342bdc18f1bcc4195478b837855a35fb30f47a61d52fad7611a9c4",
     "databaseRoles": "433f4531cd0cc32b02ce28797e296ca25ff2ba40aa085b4b7513a9abb4525353",
     "schema": "add038b9ae0dbe00b54b147a57da0b5527d348829e341907dca4d5c910b60458",
     "pilot": "17f708e42ea74d9f7fa3f84fbc67b454e0cca5f4c87b8a2f26cc27c1156d2767",
     "passkey": "3e7e4c2dbad07afcda92c12f28b44f91588e7ee484e6ddede422dc4312775949",
-    "providerIdentity": "5637d8e3ff51f5742d0744f897c652323f7aa671903af08c3c83ef21a154464e",
+    "providerIdentity": "680f62f8e615296ea3c150ade1333d5ae51c2940c05336b290f881de9af0a7a9",
     "providerBudget": "b7660f4d607b051586c4076c56e296238bb353e3d77075f74471f23a0cfc1169",
     "functionFingerprint": "1f40b00e1e239c374ef66a6179e3f9f8e429a2770d3c7db9c82ce0fe925a3f0d"
   },
   "connectionBudget": 30,
-  "enrollmentAllowed": false
+  "enrollmentAllowed": true
 }
