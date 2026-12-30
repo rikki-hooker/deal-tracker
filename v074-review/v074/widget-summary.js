@@ -10,7 +10,8 @@ async function readWidget({session,context,verifyContext,authenticate,permittedD
  if(!signed||'example' in signed||'debugState' in signed||signed.context!=='person')deny();
  const claims={accountId:signed.account?.id,userId:signed.user?.id,personId:signed.person?.id};
  const auth=await authenticate(session);
- if(!exact(claims,auth))deny();
+ const validSession=(c,now)=>exact(claims,c)&&c.kind==='passkey'&&Number.isSafeInteger(c.generation)&&c.generation>0&&typeof c.policyDigest==='string'&&/^[a-f0-9]{64}$/.test(c.policyDigest)&&Number.isSafeInteger(c.issuedAt)&&Number.isSafeInteger(c.expiresAt)&&c.issuedAt<=now&&c.expiresAt>now&&c.expiresAt-c.issuedAt<=900000;
+ if(!validSession(auth,clock()))deny();
  const ids=await permittedDeals(auth);
  if(!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||!ids.every(x=>Number.isSafeInteger(x)&&x>0))deny();
  const records=[];
@@ -22,10 +23,12 @@ async function readWidget({session,context,verifyContext,authenticate,permittedD
   records.push(sanitize(summary));
  }
  // Recheck the same scope and permission after asynchronous reads before returning any data.
- if(!exact(claims,await authenticate(session)))deny();
- const again=await permittedDeals(auth);
+ const renewed=await authenticate(session);
+ if(!validSession(renewed,clock())||!['generation','policyDigest','issuedAt','expiresAt'].every(k=>renewed[k]===auth[k]))deny();
+ const again=await permittedDeals(renewed);
  if(!Array.isArray(again)||again.length!==ids.length||!ids.every(x=>again.includes(x)))deny();
- return {expiresAt:clock()+60000,records};
+ const now=clock();if(!validSession(renewed,now))deny();
+ return {expiresAt:Math.min(now+60000,renewed.expiresAt),records};
 }
 // Explicit projection: never send raw values, customer names, contact IDs, tokens or internal metadata.
 function sanitize(s) {
