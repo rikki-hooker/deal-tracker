@@ -1,0 +1,27 @@
+name: V0.7.4 held WebAuthn cryptographic rehearsal
+on:
+  push:
+    branches: [v0.7.4-live-data-widget-held-review]
+    paths:
+      - 'v074-review/v074/multi-contact*.js'
+      - 'v074-review/tests/v074-passkey-crypto.test.js'
+      - '.github/workflows/v074-passkey-crypto-review.yml'
+permissions:
+  contents: read
+jobs:
+  fictional-webauthn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Verify held activation and pinned WebAuthn dependency
+        run: node -e "const a=require('node:assert/strict');for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false);a.equal(require('./package-lock.json').packages['node_modules/@simplewebauthn/server'].version,'14.2.1')"
+      - name: Install locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify signed fictional P-256 assertions and denial paths
+        run: node --test v074-review/tests/v074-passkey-crypto.test.js
