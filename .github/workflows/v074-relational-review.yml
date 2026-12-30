@@ -1,0 +1,22 @@
+name: V0.7.4 held relational authorization rehearsal
+on:
+  push:
+    branches: [v0.7.4-live-data-widget-held-review]
+    paths:
+      - 'v074-review/database/**'
+      - '.github/workflows/v074-relational-review.yml'
+permissions:
+  contents: read
+jobs:
+  fictional-pg18:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Confirm all activation manifests held and automatic deployments disabled
+        run: node -e "const a=require('node:assert/strict');for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false)"
+      - name: Isolated PostgreSQL 18 synthetic authorization and logical restore
+        run: |
+          docker run --rm --network none --user postgres --entrypoint bash -i postgres:18.7 -s < v074-review/database/pg18-rehearsal.sh
