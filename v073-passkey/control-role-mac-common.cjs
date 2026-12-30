@@ -32,6 +32,8 @@ async function localApply(socket,meta){
  try{await localIdentity(c,'neondb_owner');pid=(await one(c,'SELECT pg_backend_pid() AS pid')).pid;await c.query("BEGIN ISOLATION LEVEL SERIALIZABLE READ WRITE; SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='2s'");
   // Reconstruct the authenticated prior migration only inside this disposable socket cluster; never on Neon.
   await c.query(M.body(meta.reviewed_migration));const prior=await observe(c);a.equal(fp(prior),meta.prior_expanded_fingerprint);
+  await K.inspectEffective(c,fp,meta.expanded,{groupsOnly:true,preCorrection:true});
+  if(K.publicTempGrant(meta.expanded)){await c.query(K.TEMP_SQL);a.equal(fp(await observe(c)),fp(K.correctedBaseline(meta.expanded)));await K.inspectEffective(c,fp,meta.expanded,{groupsOnly:true});}
   for(const q of K.stageQueries('roles'))await c.query(q);const staged=await observe(c);K.verifyDelta(fp,meta.expanded,staged,false);await K.inspectEffective(c,fp,meta.expanded);
   if(meta.phase==='login'){a.equal(fp(staged),meta.before_fingerprint);for(const q of K.stageQueries('login'))await c.query(q)}
   const restored=await observe(c);K.verifyDelta(fp,meta.expanded,restored,meta.phase==='login');await K.inspectEffective(c,fp,meta.expanded);a.equal(fp(restored),meta.after_fingerprint);a.equal((await c.query('COMMIT')).command,'COMMIT');

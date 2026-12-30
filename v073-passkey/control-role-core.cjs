@@ -10,6 +10,30 @@ const APPROVAL_MODEL='single-administrator-v1';
 // These are inherited from the existing group, never newly granted by this coordinator.
 const LEGACY_PRIVILEGES=Object.freeze([['tracker_disabled_grants','DELETE'],['tracker_disabled_grants','SELECT'],['tracker_reenable_audit','INSERT']].map(([name,privilege])=>Object.freeze({schema:'public',name,kind:'table',privilege})));
 const expectedRaw=group=>group==='tracker_release_operator'?LEGACY_PRIVILEGES:[];
+// Only a pre-existing, non-grantable PUBLIC TEMPORARY ACL on the pinned TESTING
+// database can be removed. Neither a direct role grant nor any other ACL may change.
+const TEMP_SQL='REVOKE TEMPORARY ON DATABASE neondb FROM PUBLIC RESTRICT';
+function publicTempGrant(baseline){
+ const rows=baseline.public.acl.filter(x=>x.kind==='database'&&x.grantee==='PUBLIC'&&x.privilege==='TEMPORARY');
+ a.ok(rows.length<=1,'ambiguous PUBLIC TEMPORARY grant');
+ if(!rows.length)return null;
+ const r=rows[0];a.equal(r.obj,'neondb');a.equal(r.sub,'');a.equal(r.grantable,false);a.ok(['neondb_owner','cloud_admin'].includes(r.grantor));return r;
+}
+function correctedBaseline(baseline){
+ const row=publicTempGrant(baseline);
+ return row?{...baseline,public:{...baseline.public,acl:baseline.public.acl.filter(x=>x!==row)}}:baseline;
+}
+function safeCheck(actual,expected,check,role){
+ if(actual!==expected){const e=Error('control privilege check failed');e.code='ERR_ASSERTION';e.safe_check=check;e.safe_role=role;throw e;}
+}
+function diagnostic(e){
+ const r={diagnostic_code:typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed'};
+ if(typeof e?.safe_check==='string'&&/^[a-z_0-9]{1,50}$/.test(e.safe_check))r.diagnostic_check=e.safe_check;
+ if([...Object.values(ROLES),...NAMES].includes(e?.safe_role))r.diagnostic_role=e.safe_role;
+ const line=String(e?.stack||'').split('\n').map(x=>x.match(/\/(?:v073-passkey|v073|v071)\/([a-zA-Z0-9_.-]+:\d+:\d+)/)).find(Boolean);
+ if(line)r.diagnostic_location=line[1];
+ return r;
+}
 const PASSKEY_TABLES=['challenge','credential','enrollment','event','proof','scope','session_binding'];
 const checkHash=x=>a.match(x,/^[a-f0-9]{64}$/);
 const equal=(fp,x,y)=>a.equal(fp(x),fp(y));
@@ -27,7 +51,7 @@ function receiptFingerprint(r){
 }
 function checkBaseline(fp,s,receipt,archive){
  const hash=receiptFingerprint(receipt);a.equal(archive.format,'tracker-v073-empty-passkey-reconstruction-1');
- a.equal(fp(archive.expanded),hash);a.equal(fp(s),hash);checkGate(s);validateLegacyAcl(fp,s);
+ a.equal(fp(archive.expanded),hash);a.equal(fp(s),hash);checkGate(s);validateLegacyAcl(fp,s);publicTempGrant(s);
  for(const n of NAMES){a.ok(!s.public.roles.some(r=>r.name===n));a.ok(!s.public.members.some(m=>m.member===n||m.role===n))}
  for(const g of Object.values(ROLES)){const r=s.public.roles.find(x=>x.name===g);a.ok(r);a.equal(r.rolcanlogin,false);}
  return hash;
@@ -37,7 +61,7 @@ function members(){return NAMES.flatMap(role=>[{role,member:'neondb_owner',grant
 const sortRows=xs=>xs.slice().sort((x,y)=>JSON.stringify(x).localeCompare(JSON.stringify(y),'en'));
 function verifyDelta(fp,before,after,login){
  checkGate(before);checkGate(after);a.equal(typeof login,'boolean');
- const p=after.public,prior=before.public;
+ const p=after.public,prior=correctedBaseline(before).public;
  equal(fp,after.passkey,before.passkey);
  equal(fp,p.roles.filter(x=>!NAMES.includes(x.name)),prior.roles);
  equal(fp,sortRows(p.roles.filter(x=>NAMES.includes(x.name))),sortRows(roleRows(login)));
@@ -67,8 +91,10 @@ function verifyEffectiveRows(fp,observed,groupFunctions){
 async function one(c,q,v){const r=await c.query(q,v);a.equal(r.rows.length,1);return r.rows[0];}
 // This query deliberately covers both schemas, column ACLs and sequences;
 // type guards avoid asking for table privileges on indexes (PG18).
-async function inspectEffective(c,fp,baseline,{groupsOnly=false}={}){
+async function inspectEffective(c,fp,baseline,{groupsOnly=false,preCorrection=false}={}){
+ a.ok(!preCorrection||groupsOnly);
  const observed={},groups={};validateLegacyAcl(fp,baseline);
+ const expectTemp=preCorrection&&!!publicTempGrant(baseline);
  const rawList=async role=>(await c.query(`SELECT schema,name,kind,privilege FROM (
   SELECT n.nspname::text AS schema,c.relname::text AS name,'table'::text AS kind,p.privilege FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) p(privilege) WHERE n.nspname IN ('public','tracker_passkey') AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN has_table_privilege($1::name,c.oid,p.privilege) ELSE false END
   UNION ALL SELECT n.nspname::text,c.relname::text,'column',p.privilege FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES']) p(privilege) WHERE n.nspname IN ('public','tracker_passkey') AND CASE WHEN c.relkind IN ('r','p','v','m','f') THEN has_any_column_privilege($1::name,c.oid,p.privilege) AND NOT has_table_privilege($1::name,c.oid,p.privilege) ELSE false END
@@ -79,7 +105,17 @@ async function inspectEffective(c,fp,baseline,{groupsOnly=false}={}){
   groups[group]=await functionList(group);equal(fp,sortRows(groups[group]),sortRows(allowed));equal(fp,sortRows(await rawList(group)),sortRows(expectedRaw(group)));
   const names=groups[group].filter(x=>x.schema==='tracker_passkey').map(x=>x.name).sort();
   a.deepEqual(names,group==='tracker_release_operator'?['activate','begin_enrollment','revoke_scope']:['approve']);
-  const access=await one(c,`SELECT has_database_privilege($1::name,current_database(),'CONNECT') AS connect,has_database_privilege($1::name,current_database(),'CREATE') AS create,has_database_privilege($1::name,current_database(),'TEMP') AS temp,has_schema_privilege($1::name,'public','USAGE') AS public_usage,has_schema_privilege($1::name,'public','CREATE') AS public_create,has_schema_privilege($1::name,'tracker_passkey','USAGE') AS passkey_usage,has_schema_privilege($1::name,'tracker_passkey','CREATE') AS passkey_create`,[group]);a.deepEqual(access,{connect:true,create:false,temp:false,public_usage:true,public_create:false,passkey_usage:true,passkey_create:false});
+  const access=await one(c,`SELECT has_database_privilege($1::name,current_database(),'CONNECT') AS connect,has_database_privilege($1::name,current_database(),'CREATE') AS create,has_database_privilege($1::name,current_database(),'TEMP') AS temp,has_schema_privilege($1::name,'public','USAGE') AS public_usage,has_schema_privilege($1::name,'public','CREATE') AS public_create,has_schema_privilege($1::name,'tracker_passkey','USAGE') AS passkey_usage,has_schema_privilege($1::name,'tracker_passkey','CREATE') AS passkey_create`,[group]);const expected={connect:true,create:false,temp:expectTemp,public_usage:true,public_create:false,passkey_usage:true,passkey_create:false};
+  for(const [k,v] of Object.entries(expected))safeCheck(access[k],v,'group_'+k,group);
+  if(expectTemp){
+   // Prove that the TEMP privilege originates only from PUBLIC, not ownership,
+   // a direct role grant or any inherited non-PUBLIC grant (including provider roles).
+   const origins=await one(c,`SELECT
+    EXISTS(SELECT 1 FROM aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) x WHERE x.grantee=0 AND x.privilege_type='TEMPORARY') AS public_temp,
+    (pg_has_role($1::name,d.datdba,'USAGE') OR EXISTS(SELECT 1 FROM aclexplode(coalesce(d.datacl,acldefault('d',d.datdba))) x WHERE x.privilege_type='TEMPORARY' AND CASE WHEN x.grantee<>0 THEN pg_has_role($1::name,x.grantee,'USAGE') ELSE false END)) AS other_temp
+    FROM pg_database d WHERE d.datname=current_database()`,[group]);
+   safeCheck(origins.public_temp,true,'public_temp_origin',group);safeCheck(origins.other_temp,false,'non_public_temp_origin',group);
+  }
  }
  if(groupsOnly)return groups;
  for(const role of NAMES){
@@ -115,13 +151,14 @@ function stageQueries(phase){
 // authorized single-administrator policy. This core is not a live CLI.
 // Every stage requires a separate new journal entry and independent read-only observation.
 async function executeStage({phase,fp,baseline,receipt,archive,expectedBefore,connectOwner,observe,verify,verifyGroups,checkOwner,alone,authorize,journal,sealRecovery,postCommitVerify}){
- const result={result:'HOLD',phase,failed_stage:null,write_attempted:false,commit_attempted:false,commit_acknowledged:false,rollback_acknowledged:false,independent_post_stage_verified:false,release_activation_attempted:false};
+ const result={result:'HOLD',phase,failed_stage:null,write_attempted:false,commit_attempted:false,commit_acknowledged:false,rollback_acknowledged:false,independent_post_stage_verified:false,release_activation_attempted:false,public_temporary_revocation_attempted:false,public_temporary_revoked:false};
  let c,stage='authorization',tx=false,pre,pid,after;
  const read=async(fn)=>{const r=await connectOwner();try{await checkOwner(r);await r.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='2s'");await alone(r);return await fn(r)}finally{try{await r.query('ROLLBACK')}finally{await r.end()}}};
  function verifyBefore(s){equal(fp,s,expectedBefore);if(phase==='roles')equal(fp,s,baseline);else verifyDelta(fp,baseline,s,false);}
  try{
   a.ok(['roles','login'].includes(phase));checkBaseline(fp,baseline,receipt,archive);a.equal(await authorize(phase),true);a.equal(typeof journal,'function');a.equal(typeof sealRecovery,'function');a.equal(typeof postCommitVerify,'function');a.equal(typeof verifyGroups,'function');
-  stage='read-only baseline';pre=await read(async r=>{const s=await observe(r);verifyBefore(s);await verifyGroups(r,baseline);if(phase==='login')await verify(r,baseline);return s});
+  const revoke=!!publicTempGrant(baseline),preCorrection=phase==='roles';
+  stage='read-only baseline';pre=await read(async r=>{const s=await observe(r);verifyBefore(s);await verifyGroups(r,baseline,{preCorrection});if(phase==='login')await verify(r,baseline);return s});
   stage='exclusive baseline';c=await connectOwner();await checkOwner(c);pid=(await one(c,'SELECT pg_backend_pid() AS pid')).pid;
   await c.query("BEGIN ISOLATION LEVEL SERIALIZABLE READ WRITE; SET LOCAL statement_timeout='15s'; SET LOCAL lock_timeout='2s'; SET LOCAL idle_in_transaction_session_timeout='60s'");tx=true;
   a.equal((await one(c,'SELECT pg_try_advisory_xact_lock(490049) AS locked')).locked,true);
@@ -129,17 +166,22 @@ async function executeStage({phase,fp,baseline,receipt,archive,expectedBefore,co
   // Lock only the exact public/empty passkey tables captured in the pinned archive.
   const publicTables=Object.keys(baseline.public.counts).sort();a.ok(publicTables.every(x=>/^[a-z][a-z_0-9]*$/.test(x)));
   await c.query('LOCK TABLE '+[...publicTables.map(t=>'public.'+t),...PASSKEY_TABLES.map(t=>'tracker_passkey.'+t)].join(',')+' IN ACCESS EXCLUSIVE MODE NOWAIT');
-  verifyBefore(await observe(c));await verifyGroups(c,baseline);
+  verifyBefore(await observe(c));await verifyGroups(c,baseline,{preCorrection});
   // No real password or verifier ever enters this module or SQL.
   stage='attempt journal';await journal({phase,prior:fp(pre)});
+  if(phase==='roles'&&revoke){
+   stage='authorized PUBLIC TEMPORARY correction';result.write_attempted=true;result.public_temporary_revocation_attempted=true;
+   await c.query(TEMP_SQL);
+   stage='exact TEMPORARY-only delta';equal(fp,await observe(c),correctedBaseline(baseline));await verifyGroups(c,baseline,{preCorrection:false});
+  }
   stage='authorized role statements';result.write_attempted=true;for(const q of stageQueries(phase))await c.query(q);
   stage='exact precommit delta';after=await observe(c);verifyDelta(fp,baseline,after,phase==='login');await verify(c,baseline);await alone(c);
   stage='authenticate updated recovery';a.equal(await sealRecovery({phase,baseline,before:pre,after}),true);
   stage='commit';result.commit_attempted=true;const ack=await c.query('COMMIT');a.equal(ack.command,'COMMIT');result.commit_acknowledged=true;tx=false;
- }catch(e){result.failed_stage=stage;result.diagnostic_code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed';if(tx&&!result.commit_attempted&&c){try{result.rollback_acknowledged=(await c.query('ROLLBACK')).command==='ROLLBACK'}catch{}}if(result.commit_attempted&&!result.commit_acknowledged)result.commit_outcome_unknown=true;}
+ }catch(e){result.failed_stage=stage;Object.assign(result,diagnostic(e));if(tx&&!result.commit_attempted&&c){try{result.rollback_acknowledged=(await c.query('ROLLBACK')).command==='ROLLBACK'}catch{}}if(result.commit_attempted&&!result.commit_acknowledged)result.commit_outcome_unknown=true;}
  finally{if(c)await c.end().catch(()=>{})}
  if(result.write_attempted&&!result.commit_acknowledged&&pre){try{await read(async r=>{a.notEqual((await one(r,'SELECT pg_backend_pid() AS pid')).pid,pid);const s=await observe(r);if(fp(s)===fp(pre)){result.independent_prior_state_verified=true;result.release_gate_closed=true}else if(after&&fp(s)===fp(after)){verifyDelta(fp,baseline,s,phase==='login');await verify(r,baseline);result.independent_staged_state_observed=true;result.release_gate_closed=true}})}catch{/* HOLD, no retry or compensation */}}
- if(result.commit_acknowledged&&!result.failed_stage){try{await read(async r=>{a.notEqual((await one(r,'SELECT pg_backend_pid() AS pid')).pid,pid);const s=await observe(r);equal(fp,s,after);verifyDelta(fp,baseline,s,phase==='login');await verify(r,baseline)});result.independent_post_stage_verified=true;result.release_gate_closed=true;result.post_stage_fingerprint=fp(after);a.equal(await postCommitVerify({phase,after}),true);result.result=phase==='roles'?'CONTROL_NOLOGIN_STAGE_PASS':'CONTROL_LOGIN_STAGE_PASS';}catch{result.failed_stage='independent verification or recovery';}}
+ if(result.commit_acknowledged&&!result.failed_stage){try{await read(async r=>{a.notEqual((await one(r,'SELECT pg_backend_pid() AS pid')).pid,pid);const s=await observe(r);equal(fp,s,after);verifyDelta(fp,baseline,s,phase==='login');await verify(r,baseline)});result.independent_post_stage_verified=true;result.release_gate_closed=true;result.public_temporary_revoked=!!publicTempGrant(baseline);result.post_stage_fingerprint=fp(after);a.equal(await postCommitVerify({phase,after}),true);result.result=phase==='roles'?'CONTROL_NOLOGIN_STAGE_PASS':'CONTROL_LOGIN_STAGE_PASS';}catch(e){result.failed_stage='independent verification or recovery';Object.assign(result,diagnostic(e));}}
  return result;
 }
-module.exports={APPROVAL_MODEL,LEGACY_PRIVILEGES,expectedRaw,validateLegacyAcl,ROLES,NAMES,PASSKEY_TABLES,receiptFingerprint,checkBaseline,roleRows,members,verifyDelta,verifyEffectiveRows,inspectEffective,capture,stageQueries,executeStage};
+module.exports={TEMP_SQL,publicTempGrant,correctedBaseline,diagnostic,APPROVAL_MODEL,LEGACY_PRIVILEGES,expectedRaw,validateLegacyAcl,ROLES,NAMES,PASSKEY_TABLES,receiptFingerprint,checkBaseline,roleRows,members,verifyDelta,verifyEffectiveRows,inspectEffective,capture,stageQueries,executeStage};

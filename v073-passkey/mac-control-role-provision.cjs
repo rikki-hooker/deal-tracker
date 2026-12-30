@@ -1,7 +1,7 @@
 'use strict';
 // Explicit Mac-only TESTING workflow; single authorized administrator.
 // Final verification accepts each distinct restricted credential privately and sequentially.
-// Live mutations: four SQL role statements (NOLOGIN) or two LOGIN toggles only.
+// Live mutations: optional exact PUBLIC TEMPORARY revoke, four NOLOGIN statements, or two LOGIN toggles.
 const a=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const K=require('./control-role-core.cjs'),D=require('./control-role-recovery.cjs'),L=require('./control-role-mac-common.cjs'),H=require('./mac-provisioned-recovery.cjs'),Admin=require('./control-role-admin.cjs'),Login=require('./control-role-custodian.cjs');
 async function main(){
@@ -20,13 +20,13 @@ async function main(){
    stage='sequential restricted role acceptance';const m=L.json(manifestPath);D.checkManifest(m,pin,Date.now());a.equal(m.after_fingerprint,L.fp(before));a.equal(L.fp(m.expected_acl),L.fp(D.minimalAcl(baseline)));a.equal(fs.existsSync(receiptPath('finalize')),false);
    const verified=await Admin.verifyBoth({manifest:m,pin,readOptions:Login.clipboard,verifyLogin:Login.verifyLogin});
    stage='read-only owner recheck';opts=await H.clipboard();const observed=await L.ownerRead(opts,baseline);a.equal(L.fp(observed),L.fp(before));K.verifyDelta(L.fp,baseline,observed,true);
-   Object.assign(result,{result:'CONTROL_ROLE_PROVISION_RECOVERY_PASS',phase:'finalize',commit:pin,operator_login_verified:verified.operator_login_verified,approver_login_verified:verified.approver_login_verified,distinct_passwords_verified:verified.distinct_passwords_verified,updated_backup_authenticated:true,updated_restore_verified:true,temporary_cluster_removed:true,release_gate_closed:true,updated_catalog_fingerprint:L.fp(observed)});
+   Object.assign(result,{result:'CONTROL_ROLE_PROVISION_RECOVERY_PASS',phase:'finalize',commit:pin,operator_login_verified:verified.operator_login_verified,approver_login_verified:verified.approver_login_verified,distinct_passwords_verified:verified.distinct_passwords_verified,updated_backup_authenticated:true,updated_restore_verified:true,temporary_cluster_removed:true,release_gate_closed:true,public_temporary_revoked:!!K.publicTempGrant(baseline),updated_catalog_fingerprint:L.fp(observed)});
    L.writeJSON(receiptPath('finalize'),{...result,restricted_login_receipts:verified.receipts});return;
   }
   stage='exclusive stage journal boundary';const attemptPath=path.join(dir,phase+'.attempt.json');a.equal(fs.existsSync(attemptPath),false);a.equal(fs.existsSync(receiptPath(phase)),false);
   const name=L.stageName(phase);result.phase=phase;result.commit=pin;
   stage='direct TESTING owner clipboard';opts=await H.clipboard();stage='guarded transaction';
-  const s=await K.executeStage({phase,fp:L.fp,baseline,receipt:prior.receipt,archive:prior.meta,expectedBefore:before,connectOwner:()=>H.connect(opts,true),observe:L.observe,verify:c=>K.inspectEffective(c,L.fp,baseline),verifyGroups:c=>K.inspectEffective(c,L.fp,baseline,{groupsOnly:true}),checkOwner:L.owner,alone:L.alone,
+  const s=await K.executeStage({phase,fp:L.fp,baseline,receipt:prior.receipt,archive:prior.meta,expectedBefore:before,connectOwner:()=>H.connect(opts,true),observe:L.observe,verify:c=>K.inspectEffective(c,L.fp,baseline),verifyGroups:(c,b,options)=>K.inspectEffective(c,L.fp,b,{groupsOnly:true,...options}),checkOwner:L.owner,alone:L.alone,
    authorize:async p=>p===phase,
    journal:async info=>L.writeJSON(attemptPath,{...info,approval_model:K.APPROVAL_MODEL,commit:pin,archive_name:name,created_at:Date.now()}),
    sealRecovery:async ({before,after})=>{result.updated_backup_authenticated=L.seal(prior,phase,name,before,after);return result.updated_backup_authenticated},

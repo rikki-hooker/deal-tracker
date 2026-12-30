@@ -3,7 +3,7 @@
 // separated. No credentials or digests appear in receipts, disk, argv, or logs.
 const a=require('node:assert/strict'),crypto=require('node:crypto');
 const K=require('./control-role-core.cjs'),D=require('./control-role-recovery.cjs');
-const FLAGS=Object.freeze({roles:'--authorize-testing-roles-single-admin',login:'--authorize-testing-login-after-distinct-password-resets',finalize:'--verify-both-testing-logins-single-admin'});
+const FLAGS=Object.freeze({roles:'--authorize-testing-roles-and-public-temp-correction',login:'--authorize-testing-login-after-distinct-password-resets',finalize:'--verify-both-testing-logins-single-admin'});
 function checkIntent(phase,flag,extra){a.ok(Object.hasOwn(FLAGS,phase));a.equal(flag,FLAGS[phase]);a.equal(extra.length,0)}
 async function verifyBoth({manifest,pin,readOptions,verifyLogin,now=Date.now}){
  D.checkManifest(manifest,pin,now());const key=crypto.randomBytes(32),digests=[],receipts=[];

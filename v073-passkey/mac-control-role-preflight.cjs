@@ -15,8 +15,8 @@ async function main(){
   stage='direct owner clipboard';opts=await H.clipboard();stage='independent read-only catalog checks';let priorPid;
   for(let i=0;i<2;i++)await C.readonly(async()=>{r.live_database_contacted=true;return H.connect(opts,true)},async c=>{
    r.client_tls=P.checkClientTLS(c,A.TARGET.host);a.equal((await c.query('SHOW transaction_read_only')).rows[0].transaction_read_only,'on');const pid=(await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;a.notEqual(pid,priorPid);priorPid=pid;await C.alone(c);
-   const value=await K.capture(c,C,M);K.checkBaseline(fp,value,receipt,meta);await K.inspectEffective(c,fp,value,{groupsOnly:true});const budget=(await c.query("SELECT current_setting('max_connections')::int-current_setting('superuser_reserved_connections')::int-current_setting('reserved_connections')::int AS available")).rows[0].available;a.ok(budget>=32);await C.alone(c);
+   const value=await K.capture(c,C,M);K.checkBaseline(fp,value,receipt,meta);await K.inspectEffective(c,fp,value,{groupsOnly:true,preCorrection:true});r.public_temporary_correction_required=!!K.publicTempGrant(value);const budget=(await c.query("SELECT current_setting('max_connections')::int-current_setting('superuser_reserved_connections')::int-current_setting('reserved_connections')::int AS available")).rows[0].available;a.ok(budget>=32);await C.alone(c);
   });r.independent_baseline_verified=true;r.expanded_catalog_fingerprint=expected;r.release_gate_closed=true;r.result='CONTROL_ROLE_READONLY_PREFLIGHT_PASS';
- }catch(e){r.failed_stage=stage;r.diagnostic_code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed'}finally{if(opts)opts.password='';if(opened){opened.dump.fill(0);opened.roles.fill(0)}console.log(JSON.stringify(r,null,2));process.exitCode=r.result==='CONTROL_ROLE_READONLY_PREFLIGHT_PASS'?0:1}
+ }catch(e){r.failed_stage=stage;Object.assign(r,K.diagnostic(e))}finally{if(opts)opts.password='';if(opened){opened.dump.fill(0);opened.roles.fill(0)}console.log(JSON.stringify(r,null,2));process.exitCode=r.result==='CONTROL_ROLE_READONLY_PREFLIGHT_PASS'?0:1}
 }
 if(require.main===module)main();
