@@ -7,6 +7,7 @@ const ORIGINAL='single-fictional-hosted-passkey-preview';
 const ENROLLMENT='single-fictional-hosted-passkey-enrollment-only';
 const PRESENTATION='single-fictional-hosted-passkey-presentation-only';
 const approved=new Map([
+ ['15d32f3ef95c9564fb5077cddc33252044dda87d7dc1ac5341e2ae6ab2f5a9b3',[PRESENTATION,false,18353028]],
  ['9fa08840fe0b37ac7856148f91bcebcecb464a94f32ee43b191e8639abbeec84',[ORIGINAL,false,21600000]],
  ['856abf6fcce65df363b703db29206e579e12ef5b40ab05b6c187ebfef5bcfc8b',[ORIGINAL,true,21600000]],
  ['eb300195952ec4340204a3976ae14d3b041940ee81b3a504e5f663d4ff839cf4',[ENROLLMENT,true,21600000]]
