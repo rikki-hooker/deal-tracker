@@ -33,6 +33,32 @@ function delta(before,after){
  for(const x of acl){a.equal(x.grantee,OWNER);a.equal(x.sub,'');a.equal(x.grantable,false);a.ok(['neondb_owner','pg_database_owner'].includes(x.grantor))}
  same(acl.map(x=>[x.kind,x.obj,x.privilege].join(':')).sort(),expected);
 }
+
+const CONTROL_ROLES=['neondb_owner','tracker_auth','tracker_runtime','tracker_auditor','tracker_release_operator','tracker_release_approver','tracker_staging_gate','tracker_staging_auth','tracker_staging_runtime'].sort();
+const SCHEMA_USERS=['neondb_owner','tracker_auth','tracker_staging_auth','tracker_release_operator','tracker_release_approver'];
+function checked(actual,expected,label,role){
+ if(actual!==expected){const e=Error('effective privilege mismatch');e.code='ERR_ASSERTION';e.safe_check=label;e.safe_role=role;throw e}
+}
+function verifyProviderRows(rows){
+ same(rows.map(r=>r.role).sort(),CONTROL_ROLES);
+ for(const r of rows)for(const k of ['managed','read_all','write_all'])checked(r[k],r.role==='neondb_owner','provider_'+k,r.role);
+ return rows;
+}
+async function provider(c){
+ const rows=(await c.query("SELECT r.rolname::text AS role,pg_has_role(r.oid,'neon_superuser','USAGE') AS managed,pg_has_role(r.oid,'pg_read_all_data','USAGE') AS read_all,pg_has_role(r.oid,'pg_write_all_data','USAGE') AS write_all FROM pg_roles r WHERE r.rolname IN ('neondb_owner','tracker_auth','tracker_runtime','tracker_auditor','tracker_release_operator','tracker_release_approver','tracker_staging_gate','tracker_staging_auth','tracker_staging_runtime') ORDER BY role")).rows;
+ return verifyProviderRows(rows);
+}
+function verifyEffectiveRows(rows){
+ same(rows.map(r=>r.role).sort(),CONTROL_ROLES);
+ for(const r of rows){for(const k of ['create','owner_usage','owner_set'])checked(r[k],false,k,r.role);checked(r.usage,SCHEMA_USERS.includes(r.role),'schema_usage',r.role)}
+ return rows;
+}
+function verifyRawRows(rows){
+ same(rows.map(r=>r.role).sort(),CONTROL_ROLES.filter(r=>r!=='neondb_owner'));
+ for(const r of rows){checked(r.table_access,false,'raw_table_access',r.role);checked(r.sequence_access,false,'raw_sequence_access',r.role)}
+ return rows;
+}
+
 async function capture(c){
  const q=async s=>(await c.query(s)).rows;
  const schema=await q("SELECT nspname::text AS name,pg_get_userbyid(nspowner)::text AS owner,nspacl::text AS acl FROM pg_namespace WHERE nspname='tracker_passkey'");
@@ -53,7 +79,12 @@ async function capture(c){
  const allowed=[...auth.map(obj=>['function',obj,'tracker_auth','EXECUTE']),...op.map(obj=>['function',obj,'tracker_release_operator','EXECUTE']),['function','approve','tracker_release_approver','EXECUTE'],...['tracker_auth','tracker_release_operator','tracker_release_approver'].map(r=>['schema',SCHEMA,r,'USAGE'])];
  const extern=acl.filter(x=>x.grantee!==OWNER);a.ok(extern.every(x=>x.grantor===OWNER&&!x.grantable));same(extern.map(x=>[x.kind,x.obj,x.grantee,x.privilege].join(':')).sort(),allowed.map(x=>x.join(':')).sort());
  const effective=await q("SELECT r.rolname::text AS role,has_schema_privilege(r.oid,'tracker_passkey','USAGE') AS usage,has_schema_privilege(r.oid,'tracker_passkey','CREATE') AS create,pg_has_role(r.oid,'tracker_passkey_owner','USAGE') AS owner_usage,pg_has_role(r.oid,'tracker_passkey_owner','SET') AS owner_set FROM pg_roles r WHERE r.rolname IN ('neondb_owner','tracker_auth','tracker_runtime','tracker_auditor','tracker_release_operator','tracker_release_approver','tracker_staging_gate','tracker_staging_auth','tracker_staging_runtime') ORDER BY role");
- a.equal(effective.length,9);for(const r of effective){a.equal(r.create,false);a.equal(r.owner_usage,false);a.equal(r.owner_set,false);a.equal(r.usage,['tracker_auth','tracker_staging_auth','tracker_release_operator','tracker_release_approver'].includes(r.role))}
- return {schema,relations,columns,functions,constraints,sequences,policies,triggers,acl,effective};
+ verifyEffectiveRows(effective);
+ const managedProfile=await provider(c);
+ const raw=await q("SELECT r.rolname::text AS role,EXISTS(SELECT 1 FROM pg_class c WHERE c.relnamespace='tracker_passkey'::regnamespace AND c.relkind='r' AND has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')) AS table_access,EXISTS(SELECT 1 FROM pg_class c WHERE c.relnamespace='tracker_passkey'::regnamespace AND c.relkind='S' AND has_sequence_privilege(r.oid,c.oid,'USAGE,SELECT,UPDATE')) AS sequence_access FROM pg_roles r WHERE r.rolname IN ('tracker_auth','tracker_runtime','tracker_auditor','tracker_release_operator','tracker_release_approver','tracker_staging_gate','tracker_staging_auth','tracker_staging_runtime') ORDER BY role");
+ verifyRawRows(raw);
+ const ownerProfile=await q("SELECT pg_has_role('tracker_passkey_owner','neon_superuser','MEMBER') AS managed,pg_has_role('tracker_passkey_owner','pg_read_all_data','MEMBER') AS read_all,pg_has_role('tracker_passkey_owner','pg_write_all_data','MEMBER') AS write_all");
+ a.deepEqual(ownerProfile,[{managed:false,read_all:false,write_all:false}]);
+ return {schema,relations,columns,functions,constraints,sequences,policies,triggers,acl,effective,managedProfile,raw,ownerProfile};
 }
-module.exports={FP,SQL_SHA,FUNC_SHA,body,baseline,delta,capture,same};
+module.exports={FP,SQL_SHA,FUNC_SHA,body,baseline,delta,capture,same,provider,verifyProviderRows,verifyEffectiveRows,verifyRawRows};
