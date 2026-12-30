@@ -32,3 +32,7 @@ test('presentation UI contains no mutation or enrollment paths, and clear fixtur
  const s=fs.readFileSync(require.resolve('../v073-passkey/presentation-interface.js'),'utf8'),l=fs.readFileSync(require.resolve('../v073-passkey/presentation-launch.js'),'utf8'),html=fs.readFileSync(require.resolve('../v073-passkey/presentation-workspace.html'),'utf8');
  a.ok(!s.includes("'PATCH'"));a.ok(!s.includes('input.onchange'));a.ok(!s.includes('/history'));a.ok(s.includes('input.disabled=true'));a.ok(s.includes('data.presentationOnly!==true'));a.ok(!l.includes('/passkey/enroll/'));a.ok(!l.includes('credentials.create'));a.ok(html.includes('Fictional example checklist'));a.ok(html.includes('No changes are saved'));
 });
+test('Vercel includeFiles remains bounded and contains both reviewed presentation asset globs',()=>{
+ const p=require('../vercel.json').functions['api/tracker.mjs'].includeFiles;
+ a.ok(p.length<=256);a.ok(p.includes('v073-passkey/presentation-*.html'));a.ok(p.includes('v073-passkey/presentation-*.js'));
+});
