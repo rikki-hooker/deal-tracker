@@ -14,7 +14,7 @@
   ],
   "functions": {
     "api/tracker.mjs": {
-      "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json,v073/activation.json}"
+      "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json,v073/activation.json,v073-passkey/activation.json,v073-passkey/launch.html,v073-passkey/launch.js}"
     }
   },
   "buildCommand": "node v073/prepare-static-output.js",
