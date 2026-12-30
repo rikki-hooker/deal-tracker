@@ -33,7 +33,7 @@ function sanitize(s) {
  if(!Number.isSafeInteger(s.id)||s.id<=0||!str(s.property,200)||!['Active','Pending','Closed'].includes(s.status)||!['Buyer','Seller'].includes(s.side)||
  (s.price!==null&&(!Number.isFinite(s.price)||s.price<0))||
  (s.closing!==null&&!/^\d{4}-\d{2}-\d{2}$/.test(s.closing))||
- !Number.isInteger(s.progress)||s.progress<0||s.progress>100||
+ (s.progress!==null&&(!Number.isInteger(s.progress)||s.progress<0||s.progress>100))||
  !Array.isArray(s.deadlines)||s.deadlines.length>20||!Array.isArray(s.sections)||s.sections.length>20)deny();
  const deadlines=s.deadlines.map(x=>{if(!str(x.label,100)||!/^\d{4}-\d{2}-\d{2}$/.test(x.date)||!['overdue','today','upcoming','later'].includes(x.state))deny();return {label:x.label,date:x.date,state:x.state}});
  const sections=s.sections.map(x=>{if(!str(x.label,100)||!Number.isInteger(x.done)||!Number.isInteger(x.total)||x.done<0||x.total<x.done||x.total>64)deny();return {label:x.label,done:x.done,total:x.total}});
