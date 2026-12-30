@@ -23,6 +23,10 @@ jobs:
         run: npm audit --omit=dev --audit-level=moderate
       - name: Targeted candidate HTTP and migration guard tests
         run: node --test tests/v073-passkey-hosted.test.js
+      - name: Targeted provisioned-state recovery plan (offline)
+        run: |
+          node --check v073-passkey/mac-provisioned-recovery.cjs
+          node --test v073-passkey/recovery.test.js
       - name: Mounted entry remains closed with no external access
         run: |
           node --input-type=module -e "import assert from 'node:assert/strict'; import entry from './api/tracker.mjs'; globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,503); console.log('MOUNTED_ENTRY_CLOSED_PASS')"

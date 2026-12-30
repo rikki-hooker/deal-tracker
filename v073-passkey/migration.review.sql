@@ -12,13 +12,13 @@ CREATE ROLE tracker_passkey_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOC
 -- Exact temporary owner-assumption grant requires Neon-specific isolated review.
 GRANT tracker_passkey_owner TO CURRENT_USER WITH SET TRUE, INHERIT FALSE;
 CREATE SCHEMA tracker_passkey AUTHORIZATION tracker_passkey_owner;
-REVOKE ALL ON SCHEMA tracker_passkey FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO tracker_passkey_owner;
 GRANT SELECT,INSERT,DELETE ON public.tracker_sessions TO tracker_passkey_owner;
 GRANT REFERENCES(digest) ON public.tracker_sessions TO tracker_passkey_owner;
 GRANT SELECT,INSERT ON public.tracker_replays,public.tracker_disabled_grants TO tracker_passkey_owner;
 GRANT INSERT ON public.tracker_bootstrap_proofs TO tracker_passkey_owner;
 SET LOCAL ROLE tracker_passkey_owner;
+REVOKE ALL ON SCHEMA tracker_passkey FROM PUBLIC;
 GRANT USAGE ON SCHEMA tracker_passkey TO tracker_auth,tracker_release_operator,tracker_release_approver;
 CREATE TABLE tracker_passkey.scope(singleton boolean NOT NULL UNIQUE CHECK(singleton), k text PRIMARY KEY, account_id bigint NOT NULL CHECK(account_id>0), user_id bigint NOT NULL CHECK(user_id>0), person_id bigint NOT NULL CHECK(person_id>0), deal_id bigint NOT NULL CHECK(deal_id>0), generation bigint NOT NULL CHECK(generation>0), enabled boolean NOT NULL, CHECK(k=account_id::text||':'||user_id::text));
 -- Deliberately no insert, no enrollment, no enabled scope in this rollback-only review.
