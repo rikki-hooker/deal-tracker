@@ -50,3 +50,9 @@ test('provider simulation occurs only in the two verified socket restoration cal
  a.match(s,/a\.match\(socket,\/\^\\\/\(\?:private/);
  a.match(s,/superuser:true/);a.match(s,/await M\.provider\(c\)/);
 });
+
+test('raw privilege SQL uses type-guarded CASE before calling type-specific PostgreSQL functions',()=>{
+ a.match(M.RAW_PRIVILEGE_SQL,/CASE WHEN c\.relkind='r' THEN has_table_privilege\([^)]*\) ELSE false END/);
+ a.match(M.RAW_PRIVILEGE_SQL,/CASE WHEN c\.relkind='S' THEN has_sequence_privilege\([^)]*\) ELSE false END/);
+ a.ok(!/relkind='[rS]' AND has_(?:sequence|table)_privilege/.test(M.RAW_PRIVILEGE_SQL));
+});

@@ -31,6 +31,10 @@ jobs:
         run: |
           node --check v073-passkey/mac-passkey-migration.cjs
           node --test v073-passkey/migration-plan.test.js
+      - name: Actual PostgreSQL 18 mixed relation privilege regression (network-disabled container)
+        run: |
+          export RAW_PRIVILEGE_SQL="$(node -e "process.stdout.write(require('./v073-passkey/migration-plan').RAW_PRIVILEGE_SQL)")"
+          docker run --rm --network none --user postgres --entrypoint bash -e RAW_PRIVILEGE_SQL -i postgres:18.7 -s < v073-passkey/raw-privilege-pg-test.sh
       - name: Mounted entry remains closed with no external access
         run: |
           node --input-type=module -e "import assert from 'node:assert/strict'; import entry from './api/tracker.mjs'; globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,503); console.log('MOUNTED_ENTRY_CLOSED_PASS')"
