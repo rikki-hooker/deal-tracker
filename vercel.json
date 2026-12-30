@@ -8,6 +8,42 @@
       "destination": "/api/tracker"
     },
     {
+      "source": "/embedded",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/launch",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/launch.js",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/pilot.css",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/embed.js",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/logout",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/passkey/enroll/start",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/passkey/enroll/register",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/passkey/enroll/possession",
+      "destination": "/api/tracker"
+    },
+    {
       "source": "/:path*",
       "destination": "/api/tracker"
     }

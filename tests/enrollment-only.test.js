@@ -121,3 +121,10 @@ test('enrollment-only logout clears browser cookies without revoking server sess
  const enroll=req('/passkey/enroll/start','POST',{context:'fixture',signature:'valid',cap});enroll.headers.set('cookie',SESSION+'='+cap);
  a.equal((await handle(enroll,'a'.repeat(64))).status,403);
 });
+
+test('enrollment routes use exact uncaptured Vercel rewrites ahead of legacy catch-all; allowlist remains strict',()=>{
+ const v=require('../vercel.json');
+ const expected=['/embedded','/launch','/launch.js','/pilot.css','/embed.js','/logout','/passkey/enroll/start','/passkey/enroll/register','/passkey/enroll/possession'];
+ a.equal(v.git.deploymentEnabled,false);a.deepEqual(v.rewrites,[{source:'/',destination:'/api/tracker'},...expected.map(source=>({source,destination:'/api/tracker'})),{source:'/:path*',destination:'/api/tracker'}]);
+ for(const [p,m] of [['/launch?path=launch','GET'],['/embedded?context=a&signature=b&path=embedded','GET'],['/passkey/enroll/start?path=passkey/enroll/start','POST']])a.equal(permits(req(p,m)),false);
+});

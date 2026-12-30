@@ -87,7 +87,7 @@ function createPreview({review,env,Pool,send,deps,clock=Date.now}){
   if(req.headers.get('x-forwarded-proto')!=='https')return routeHold('INGRESS_PROTO',403);
   if(!isIP(req.headers.get('x-vercel-forwarded-for')||''))return routeHold('INGRESS_CLIENT_IP',403);
   if(req.headers.has('authorization'))return routeHold('INGRESS_AUTHORIZATION',403);
-  stage='ALLOWLIST';if(enrollmentOnly&&!enrollment.permits(req))return routeHold('ALLOWLIST',403);
+  stage='ALLOWLIST';if(enrollmentOnly&&!enrollment.permits(req))return routeHold(u.search?'ALLOWLIST_QUERY_PRESENT':'ALLOWLIST_PATH_OR_METHOD',403);
   stage='INITIALIZE';
   if(!live){if(clock()<retryAt)return denied(503);if(!initializing)initializing=init().then(x=>{logInit('PASS');live=x;return x},()=>{logInit('HOLD');retryAt=clock()+5000;return null}).finally(()=>{initializing=null});if(!await initializing)return routeHold('INITIALIZE')}
   stage='RECHECK';reviewOK(r,clock());if(active>=2)return routeHold('CONCURRENCY');active++;try{stage='DISPATCH';const out=await live.dispatch(req);if(enrollmentOnly)try{console.info(out.status===200?'V073_ENROLLMENT_DISPATCH_PASS':out.status===403?'V073_ENROLLMENT_DISPATCH_DENIED':'V073_ENROLLMENT_DISPATCH_HOLD')}catch{}return out}finally{active--}
