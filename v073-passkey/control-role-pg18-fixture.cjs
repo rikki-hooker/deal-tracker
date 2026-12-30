@@ -7,13 +7,13 @@ const fp=x=>crypto.createHash('sha256').update(JSON.stringify(canon(x))).digest(
 const op='tracker_release_operator',ap='tracker_release_approver';
 const make=(schema,name)=>({schema,name,args:''});
 const functions={[op]:[make('public','tracker_begin_drain'),make('tracker_passkey','activate'),make('tracker_passkey','begin_enrollment'),make('tracker_passkey','revoke_scope')],[ap]:[make('public','tracker_approve_release'),make('tracker_passkey','approve')]};
-const baseline={public:{acl:[]},passkey:{acl:[]}};for(const [g,fs] of Object.entries(functions))for(const f of fs)baseline[f.schema==='public'?'public':'passkey'].acl.push({kind:'function',obj:f.name,sub:'',grantee:g});
+const baseline={public:{acl:K.LEGACY_PRIVILEGES.map(x=>({kind:'table',obj:x.name,sub:'',grantee:op,privilege:x.privilege,grantable:false}))},passkey:{acl:[]}};for(const [g,fs] of Object.entries(functions))for(const f of fs)baseline[f.schema==='public'?'public':'passkey'].acl.push({kind:'function',obj:f.name,sub:'',grantee:g,privilege:'EXECUTE',grantable:false});
 const lit=s=>"'"+s.replace(/'/g,"''")+"'";
-const good={elevated:false,schemaCreate:false,databaseCreate:false,temp:false,connect:true,publicUsage:true,passkeyUsage:true,ownerSet:false,crossSet:false,groupSet:false,rawAccess:false,ownership:false};
+const good={elevated:false,schemaCreate:false,databaseCreate:false,temp:false,connect:true,publicUsage:true,passkeyUsage:true,ownerSet:false,crossSet:false,groupSet:false,ownership:false};
 const assertions=[],raw=[];
 const c={async query(q,v){const role=v[0],g=K.ROLES[role]||role;let rows;
- if(q.includes('SELECT n.nspname::text AS schema'))rows=functions[g];else if(q.includes('AS "rawAccess"'))rows=[good];else if(q.includes('SELECT rolname::text AS role'))rows=[{role:g}];else throw Error('unexpected query');
- const sql=q.replace(/\$(\d+)/g,(_,i)=>lit(v[Number(i)-1]));assertions.push({sql,rows});if(q.includes('AS "rawAccess"'))raw.push(sql);return {rows};}};
+ if(q.startsWith('SELECT schema,name,kind,privilege FROM'))rows=K.expectedRaw(g);else if(q.startsWith('SELECT n.nspname::text AS schema'))rows=functions[g];else if(q.includes(' AS public_usage'))rows=[{connect:true,create:false,temp:false,public_usage:true,public_create:false,passkey_usage:true,passkey_create:false}];else if(q.includes(' AS ownership'))rows=[good];else if(q.includes('SELECT rolname::text AS role'))rows=[{role:g}];else throw Error('unexpected query');
+ const sql=q.replace(/\$(\d+)/g,(_,i)=>lit(v[Number(i)-1]));assertions.push({sql,rows});if(q.includes('SELECT schema,name,kind,privilege FROM')&&K.NAMES.includes(role))raw.push({sql,rows});return {rows};}};
 async function main(){await K.inspectEffective(c,fp,baseline);
  console.log(`DO $$ BEGIN IF current_setting('listen_addresses')<>'' OR inet_client_addr() IS NOT NULL OR current_setting('server_version_num')::int NOT BETWEEN 180000 AND 189999 THEN RAISE EXCEPTION 'wrong isolated cluster'; END IF; END $$;
  CREATE ROLE neondb_owner LOGIN CREATEROLE;
@@ -29,6 +29,10 @@ async function main(){await K.inspectEffective(c,fp,baseline);
  CREATE SCHEMA tracker_passkey AUTHORIZATION tracker_passkey_owner;
  GRANT USAGE ON SCHEMA tracker_passkey TO tracker_release_operator,tracker_release_approver;
  CREATE TABLE public.fixture(id int PRIMARY KEY);
+ CREATE TABLE public.tracker_disabled_grants(id int PRIMARY KEY);
+ CREATE TABLE public.tracker_reenable_audit(id int PRIMARY KEY);
+ GRANT SELECT,DELETE ON public.tracker_disabled_grants TO tracker_release_operator;
+ GRANT INSERT ON public.tracker_reenable_audit TO tracker_release_operator;
  CREATE TABLE tracker_passkey.fixture(id int PRIMARY KEY);
  CREATE SEQUENCE tracker_passkey.fixture_seq;
  `);
@@ -38,9 +42,10 @@ async function main(){await K.inspectEffective(c,fp,baseline);
  console.log(`DO $$ BEGIN IF (SELECT count(*) FROM (${memberQuery}) z)<>4 OR EXISTS(SELECT 1 FROM (${memberQuery}) z WHERE NOT to_jsonb(z) <@ ANY(ARRAY[${K.members().map(x=>lit(JSON.stringify(x))+'::jsonb').join(',')}])) THEN RAISE EXCEPTION 'creator or membership grantor mismatch'; END IF; END $$;`);
  console.log(`DO $$ BEGIN IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('${K.NAMES.join("','")}') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls AND rolinherit AND rolconnlimit=1)<>2 THEN RAISE EXCEPTION 'NOLOGIN profile'; END IF; END $$;`);
  for(const {sql,rows} of assertions)console.log(`DO $$ BEGIN IF (SELECT coalesce(jsonb_agg(to_jsonb(z)), '[]'::jsonb) FROM (${sql}) z) IS DISTINCT FROM ${lit(JSON.stringify(rows))}::jsonb THEN RAISE EXCEPTION 'effective role fixture mismatch'; END IF; END $$;`);
- // Confirm that the exact deployed raw-privilege SQL detects a column-only grant, sequence grant, and table grant.
- for(const [i,grant,revoke] of [[0,'GRANT SELECT(id) ON tracker_passkey.fixture TO tracker_staging_operator','REVOKE SELECT(id) ON tracker_passkey.fixture FROM tracker_staging_operator'],[1,'GRANT USAGE ON SEQUENCE tracker_passkey.fixture_seq TO tracker_staging_approver','REVOKE USAGE ON SEQUENCE tracker_passkey.fixture_seq FROM tracker_staging_approver'],[1,'GRANT SELECT ON public.fixture TO tracker_staging_approver','REVOKE SELECT ON public.fixture FROM tracker_staging_approver']]){
-  console.log(grant+';');console.log(`DO $$ BEGIN IF (SELECT z."rawAccess" FROM (${raw[i]}) z) IS DISTINCT FROM true THEN RAISE EXCEPTION 'missed raw privilege'; END IF; END $$;`);console.log(revoke+';');
+ // Confirm that exact allowed legacy permissions are present, and the same
+ // matrix detects column-only, sequence, cross-group, additional and missing grants.
+ for(const [i,grant,revoke] of [[0,'GRANT SELECT(id) ON tracker_passkey.fixture TO tracker_staging_operator','REVOKE SELECT(id) ON tracker_passkey.fixture FROM tracker_staging_operator'],[1,'GRANT USAGE ON SEQUENCE tracker_passkey.fixture_seq TO tracker_staging_approver','REVOKE USAGE ON SEQUENCE tracker_passkey.fixture_seq FROM tracker_staging_approver'],[1,'GRANT SELECT ON public.fixture TO tracker_staging_approver','REVOKE SELECT ON public.fixture FROM tracker_staging_approver'],[0,'GRANT UPDATE(id) ON public.tracker_disabled_grants TO tracker_staging_operator','REVOKE UPDATE(id) ON public.tracker_disabled_grants FROM tracker_staging_operator'],[1,'GRANT SELECT ON public.tracker_disabled_grants TO tracker_staging_approver','REVOKE SELECT ON public.tracker_disabled_grants FROM tracker_staging_approver'],[0,'REVOKE DELETE ON public.tracker_disabled_grants FROM tracker_release_operator','GRANT DELETE ON public.tracker_disabled_grants TO tracker_release_operator']]){
+  console.log(grant+';');console.log(`DO $$ BEGIN IF (SELECT coalesce(jsonb_agg(to_jsonb(z)), '[]'::jsonb) FROM (${raw[i].sql}) z) IS NOT DISTINCT FROM ${lit(JSON.stringify(raw[i].rows))}::jsonb THEN RAISE EXCEPTION 'missed legacy or prohibited raw privilege'; END IF; END $$;`);console.log(revoke+';');
  }
  console.log('SET SESSION AUTHORIZATION neondb_owner;\n'+K.stageQueries('login').join(';\n')+';\nRESET SESSION AUTHORIZATION;');
  for(const role of K.NAMES){console.log('SET SESSION AUTHORIZATION '+role+'; BEGIN READ ONLY;');for(const {sql,rows} of assertions)console.log(`DO $$ BEGIN IF (SELECT coalesce(jsonb_agg(to_jsonb(z)), '[]'::jsonb) FROM (${sql}) z) IS DISTINCT FROM ${lit(JSON.stringify(rows))}::jsonb THEN RAISE EXCEPTION 'restricted session privilege mismatch'; END IF; END $$;`);console.log('ROLLBACK; RESET SESSION AUTHORIZATION;');}

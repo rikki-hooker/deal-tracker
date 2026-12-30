@@ -38,7 +38,7 @@ jobs:
       - name: Restricted control-role coordinator checks (offline only)
         run: |
           for file in v073-passkey/control-role-*.cjs v073-passkey/mac-control-role-*.cjs; do node --check "$file"; done
-          node --test v073-passkey/control-role-core.test.cjs v073-passkey/control-role-recovery.test.cjs
+          node --test v073-passkey/control-role-core.test.cjs v073-passkey/control-role-recovery.test.cjs v073-passkey/control-role-admin.test.cjs
           node v073-passkey/control-role-pg18-fixture.cjs > /tmp/tracker-control-role-fixture.sql
           docker run --rm --network none --user postgres --entrypoint bash -v "$PWD/v073-passkey/control-role-pg18-test.sh:/fixture.sh:ro" -i postgres:18.7 /fixture.sh < /tmp/tracker-control-role-fixture.sql
       - name: Mounted entry remains closed with no external access
