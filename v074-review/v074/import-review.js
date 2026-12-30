@@ -42,10 +42,28 @@ function convertCell(v,kind,issue) {
  throw Error('Unsupported field kind');
 }
 // Bindings must be externally reviewed, not guessed. This function never authorizes deployment.
-function rehearse({tab,headers,rows,fields,bindings,deals}) {
+function rehearse({tab,headers,rows,fields,bindings,deals,corrections=[]}) {
  assert.ok(['Active Deals','Closed Deals'].includes(tab));assert.equal(rows.length,bindings.length);
  const mapping=crosswalk(headers,fields), ids=new Set(), issues=[];
- const result=rows.map((row,i)=>{
+ // A correction is a private reviewed input, never a change to the source workbook.
+ // Optimistic comparison prevents applying an operator decision to a changed source cell.
+ assert.ok(Array.isArray(corrections));
+ const usedCorrections=new Set();
+ for(const c of corrections){
+  assert.ok(c&&Number.isSafeInteger(c.row)&&c.row>=4&&c.row<rows.length+4&&Number.isSafeInteger(c.column)&&c.column>=1&&c.column<=63);
+  const m=mapping.find(x=>x.source===c.column-1);
+  assert.ok(m&&['task','condition','date'].includes(m.kind)&&!['f05','f61'].includes(m.id));
+  assert.ok(typeof c.reason==='string'&&c.reason.trim()&&c.reason.length<=500);
+  assert.ok(Object.hasOwn(c,'expected')&&Object.hasOwn(c,'replacement'));
+  const key=c.row+':'+c.column;assert.ok(!usedCorrections.has(key));usedCorrections.add(key);
+  assert.deepEqual(rawCell(rows[c.row-4][c.column-1]),c.expected);
+  convertCell(c.replacement,m.kind,()=>{throw Error('Unresolved correction')});
+ }
+ const result=rows.map((inputRow,i)=>{
+  const row=[...inputRow];
+  const applied=corrections.filter(c=>c.row===i+4);
+  for(const c of applied)row[c.column-1]=c.replacement;
+
   assert.ok(Array.isArray(row)&&row.length<=63);const b=bindings[i];
   assert.ok(b&&b.row===i+4&&positive(b.dealId)&&positive(b.personId)&&!ids.has(b.dealId));
   const found=deals.filter(d=>d.id===b.dealId);assert.equal(found.length,1);const d=found[0];
@@ -72,7 +90,7 @@ function rehearse({tab,headers,rows,fields,bindings,deals}) {
   if(values[4]!==String(d.projectedCloseDate||'').slice(0,10)&&b.confirmedClosingDate!==values[4])issue('f05','CLOSING_DATE_CONFLICT',values[4]);
   const appraisal=values[fields.findIndex(f=>f.id==='f46')];
   if(tab==='Active Deals'&&typeof appraisal==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(appraisal)&&(appraisal>values[4]||appraisal.slice(0,4)<values[4].slice(0,4)&&Date.parse(values[4])-Date.parse(appraisal)>90*86400000))issue('f46','APPRAISAL_DATE_REVIEW',appraisal);
-  return {dealId:b.dealId,personId:b.personId,values,sourceOnly:{progress:rawCell(row[5]),inspectionReportSentToAmber:rawCell(row[34]),fubStageClosed:rawCell(row[60]),fubAddressUpdated:rawCell(row[61]),followUp:rawCell(row[62])}};
+  return {dealId:b.dealId,personId:b.personId,values,sourceOnly:{progress:rawCell(row[5]),inspectionReportSentToAmber:rawCell(row[34]),fubStageClosed:rawCell(row[60]),fubAddressUpdated:rawCell(row[61]),followUp:rawCell(row[62]),confirmedCorrections:applied.map(c=>({column:c.column,expected:c.expected,replacement:c.replacement,reason:c.reason}))}};
  });
  return {records:result,issues,readyForReview:true,readyForImport:false};
 }
