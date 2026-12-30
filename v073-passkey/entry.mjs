@@ -2,7 +2,7 @@
 import preview from './preview.js';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-const review=require('./activation.json');
+const review=require('./review-pin.cjs').mountReview(require('./activation.json'),process.env.VERCEL_GIT_COMMIT_REF,Date.now());
 const neon=require('../v072/neon-runtime');
 const deps={
  options:neon.options,approvedPasswordFormat:neon.approvedPasswordFormat,createPools:neon.createPools,
