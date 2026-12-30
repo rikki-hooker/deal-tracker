@@ -13,8 +13,9 @@
    title(doc,article,'p',r.side+' · '+r.status);
    title(doc,article,'p','Closing: '+(r.closing||'Unknown'));
    title(doc,article,'p','Purchase price: '+(r.price==null?'Unknown':r.price.toLocaleString('en-US',{style:'currency',currency:'USD'})));
-   const meter=doc.createElement('progress');meter.max=100;meter.value=r.progress;meter.setAttribute('aria-label','Transaction progress');article.append(meter);
-   title(doc,article,'p',r.progress+'% complete');
+   if(r.progress===null)title(doc,article,'p','No applicable checklist tasks');
+   else{const meter=doc.createElement('progress');meter.max=100;meter.value=r.progress;meter.setAttribute('aria-label','Transaction progress');article.append(meter);
+    title(doc,article,'p',r.progress+'% complete');}
    if(r.deadlines.length){title(doc,article,'h4','Open deadlines');const ul=doc.createElement('ul');article.append(ul);for(const d of r.deadlines)title(doc,ul,'li',d.label+' · '+d.date+' · '+d.state)}
    if(r.sections.length){title(doc,article,'h4','Checklist');const ul=doc.createElement('ul');article.append(ul);for(const s of r.sections)title(doc,ul,'li',s.label+' · '+s.done+'/'+s.total)}
   }
