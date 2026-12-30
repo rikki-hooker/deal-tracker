@@ -17,11 +17,6 @@ jobs:
           node-version: '22'
       - name: Check closed release and no automatic deployment
         run: node -e "const a=require('node:assert/strict');a.equal(require('./vercel.json').git.deploymentEnabled,false);a.equal(require('./v073/activation.json'),null);a.equal(require('./v073-passkey/activation.json'),null)"
-      - name: Resolve initial candidate dependency lock if missing
-        run: |
-          if ! node -e "require('node:assert/strict').equal(require('./package-lock.json').packages[''].dependencies['@simplewebauthn/server'],'14.2.1')"; then
-            npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          fi
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit runtime dependencies
@@ -32,10 +27,5 @@ jobs:
         run: |
           node --input-type=module -e "import assert from 'node:assert/strict'; import entry from './api/tracker.mjs'; globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,503); console.log('MOUNTED_ENTRY_CLOSED_PASS')"
           node -e "const a=require('node:assert/strict'),lib=require('@simplewebauthn/server');a.equal(typeof lib.verifyAuthenticationResponse,'function');a.equal(require('./package-lock.json').packages['node_modules/@simplewebauthn/server'].version,'14.2.1');console.log('PINNED_LIBRARY_PASS')"
-      - name: Emit reproducible lock only if regenerated
-        run: |
-          if ! git diff --quiet -- package-lock.json; then
-            echo LOCKFILE_BEGIN
-            base64 -w120 package-lock.json
-            echo LOCKFILE_END
-          fi
+      - name: Ensure tracked lock remains unchanged
+        run: git diff --exit-code -- package-lock.json
