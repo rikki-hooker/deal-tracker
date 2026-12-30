@@ -12,7 +12,7 @@ function body(sql){
  a.ok(sql.includes('\\set ON_ERROR_STOP on\nBEGIN;\n'));a.ok(/ROLLBACK;\s*$/.test(sql));
  const check="DO $$ BEGIN IF EXISTS(SELECT 1 FROM tracker_passkey.scope) OR EXISTS(SELECT 1 FROM tracker_passkey.enrollment) OR EXISTS(SELECT 1 FROM tracker_passkey.credential) OR EXISTS(SELECT 1 FROM tracker_passkey.challenge) OR EXISTS(SELECT 1 FROM tracker_passkey.proof) OR EXISTS(SELECT 1 FROM tracker_passkey.session_binding) OR EXISTS(SELECT 1 FROM tracker_passkey.event) THEN RAISE EXCEPTION 'Nonempty passkey schema'; END IF; END $$;";
  a.equal(sql.split('\nRESET ROLE;\n').length,2);
- return sql.slice(sql.indexOf('\nBEGIN;\n')+8).replace(/\nROLLBACK;\s*$/,'').replace('\nRESET ROLE;\n','\n'+check+'\nRESET ROLE;\n');
+ return sql.slice(sql.indexOf('\nBEGIN;\n')+8).replace(/\nROLLBACK;\s*$/,'').replace('\nRESET ROLE;\n',()=> '\n'+check+'\nRESET ROLE;\n');
 }
 function baseline(s){
  a.equal(fingerprint(s),FP);

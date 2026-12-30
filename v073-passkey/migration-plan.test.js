@@ -14,3 +14,12 @@ test('migration runner is explicit and archive rehearsal precedes clipboard, com
  a.ok(s.indexOf('beforeCommit(value)')<s.indexOf("query('COMMIT')"));
  a.ok(s.includes('commit_outcome_unknown=true'));a.ok(s.includes('independent_post_migration_verified=true'));a.ok(s.includes('expanded encrypted archive isolated restore'));
 });
+
+test('generated SQL preserves PostgreSQL dollar delimiters and every reviewed statement',()=>{
+ const sql=fs.readFileSync(path.join(__dirname,'migration.review.sql'),'utf8'),generated=M.body(sql);
+ const reviewed=sql.slice(sql.indexOf('\nBEGIN;\n')+8).replace(/\nROLLBACK;\s*$/,'');
+ const check=generated.match(/\nDO \$\$ BEGIN IF EXISTS\(SELECT 1 FROM tracker_passkey\.scope\)[^\n]+END \$\$;\nRESET ROLE;\n/);
+ a.ok(check,'injected DO block must retain literal double-dollar delimiters');
+ a.equal(generated.replace(check[0],'\nRESET ROLE;\n'),reviewed);
+ a.equal((generated.match(/\$\$/g)||[]).length,(reviewed.match(/\$\$/g)||[]).length+2);
+});
