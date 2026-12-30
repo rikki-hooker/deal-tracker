@@ -15,3 +15,17 @@ jobs:
           node -e "const a=require('node:assert/strict');for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false)"
       - name: Run fictional review tests
         run: node --test v074-review/tests/v074-review.test.js
+  fictional-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Install reviewed dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install pinned Playwright Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Simulated FUB sandbox widget and popup lifetime
+        run: node v074-review/browser/iframe-rehearsal.cjs
