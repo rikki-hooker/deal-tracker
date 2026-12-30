@@ -18,7 +18,7 @@ const clear=()=>execFileSync('/usr/bin/pbcopy',[],{input:'',timeout:5000,stdio:[
 async function clipboard(){clear();console.log('Copy the direct owner connection string for the existing TESTING Neon project, pooling OFF. Do not paste. Waiting up to two minutes.');try{const end=Date.now()+120000;while(Date.now()<end){const s=execFileSync('/usr/bin/pbpaste',[],{encoding:'utf8',maxBuffer:8192,timeout:5000,stdio:['ignore','pipe','ignore']});if(s.trim()){try{return A.directOptions(S.clipboardUri(s))}catch{clear();console.log('Wrong role or endpoint. Copy again.')}}await new Promise(r=>setTimeout(r,1000))}throw Error('clipboard deadline')}finally{clear()}}
 async function connect(opts,live){const {Client}=require('pg'),c=new Client({...opts,query_timeout:45000,statement_timeout:15000,options:'-c default_transaction_read_only=on -c search_path=pg_catalog,public'});c.on('error',()=>{});try{await c.connect();if(live){P.checkClientTLS(c,A.TARGET.host);const id=(await c.query(P.identitySQL)).rows[0];P.checkIdentity(id);a.equal(id.rolbypassrls,true);a.equal(id.neon_superuser,true)}await c.query('SET default_transaction_read_only=on; SET search_path=pg_catalog,public');return c}catch(e){await c.end().catch(()=>{});throw e}}
 async function verifySource(c,evidence){await C.alone(c);a.equal((await c.query('SHOW transaction_read_only')).rows[0].transaction_read_only,'on');const v=await C.catalog(c);C.verifyDelta(evidence.original,v,'complete');await C.verifyEffective(c);a.equal(R.fingerprint(v),fp);localRoleSQL(v);recoveryDbACL(v);return v}
-async function restore(lab,archive,key,source,receipt){
+async function restore(lab,archive,key,source,receipt,afterRestore,expanded=false){
  const socket=path.join(lab,'sock'),data=path.join(lab,'data');fs.mkdirSync(socket,{mode:0o700});let c;
  try{
   run('initdb',['-D',data,'-U','cloud_admin','--auth-local=trust','--auth-host=reject','--locale=C','-E','UTF8','--no-sync']);
@@ -27,7 +27,7 @@ async function restore(lab,archive,key,source,receipt){
   psql(socket,localRoleSQL(source));a.equal(psql(socket,"SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace",'neondb'),'0');
   a.equal(psql(socket,"SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='public'",'neondb'),'pg_database_owner');
   const opened=B.open(archive,key);try{
-   a.equal(R.fingerprint(JSON.parse(opened.roles.toString('utf8'))),fp);
+   const metadata=JSON.parse(opened.roles.toString('utf8'));a.equal(R.fingerprint(expanded?metadata.baseline:metadata),fp);
    const list=R.restoreList(run('pg_restore',['--list'],env,opened.dump).toString());const toc=path.join(lab,'restore.list');fs.writeFileSync(toc,list,{flag:'wx',mode:0o600});
    run('pg_restore',['-w','--exit-on-error','--single-transaction','--use-list='+toc,'--dbname=neondb'],local(socket),opened.dump);
   }finally{opened.dump.fill(0);opened.roles.fill(0)}
@@ -51,6 +51,7 @@ async function restore(lab,archive,key,source,receipt){
   const actual=R.fingerprint(restored);receipt.restored_catalog_matches=actual===fp;
   if(actual!==fp){receipt.catalog_difference_sections=sections;receipt.acl_missing_count=delta.missing.length;receipt.acl_unexpected_count=delta.unexpected.length;receipt.acl_missing=delta.missing.slice(0,16);receipt.acl_unexpected=delta.unexpected.slice(0,16);throw Error('restored catalog mismatch')}
   receipt.isolated_restore_verified=true;
+  if(afterRestore)await afterRestore(socket);
  }finally{
   if(c)await c.end().catch(()=>{});
   if(fs.existsSync(path.join(data,'postmaster.pid')))run('pg_ctl',['-D',data,'-m','fast','-w','stop']);
@@ -89,3 +90,5 @@ async function main(){
  }catch(e){receipt.failed_stage=stage;receipt.diagnostic_code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,32}$/.test(e.code)?e.code:'check_failed';const loc=String(e?.stack||'').match(/(?:recovery-plan\.js|mac-provisioned-recovery\.cjs|provision-core\.js|staged-provision\.js|schema-recovery\.js|preflight\.js|backup\.js):\d+:\d+/);if(loc)receipt.diagnostic_location=loc[0]}finally{if(opts)opts.password='';if(dump)dump.fill(0);if(c)await c.end().catch(()=>{});if(lab&&!receipt.temporary_cluster_removed){try{if(!fs.existsSync(path.join(lab,'data','postmaster.pid'))){fs.rmSync(lab,{recursive:true,force:true});receipt.temporary_cluster_removed=true}}catch{}}console.log(JSON.stringify(receipt,null,2));process.exitCode=receipt.result==='PROVISIONED_BACKUP_RESTORE_PASS'?0:1}
 }
 if(require.main===module)main().catch(()=>{console.log('{"result":"HOLD","failed_stage":"unexpected local error"}');process.exitCode=1});
+
+module.exports={restore,connect,clipboard,secure,dir,git,run,verifySource,fp,reviewed,home};
