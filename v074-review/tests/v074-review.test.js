@@ -123,3 +123,18 @@ test('held widget refuses different signed contact even if both belong to review
  const m=createMultiContactReview(multiConfig);
  await a.rejects(()=>readWidget({...widget,session:multiToken,authenticate:m.authenticate,permittedDeals:m.permittedDeals,verifyContext:async()=>({...signed,person:{id:34}})}));
 });
+test('summary lifetime never outlasts remaining authenticated session',async()=>{
+ const expiring={...auth,expiresAt:1500};
+ const out=await readWidget({...widget,authenticate:async()=>expiring});a.equal(out.expiresAt,1500);
+ await a.rejects(()=>readWidget({...widget,authenticate:async()=>({...auth,expiresAt:1000})}));
+});
+test('session policy or grant generation changing mid-read fails closed',async()=>{
+ for(const change of [{generation:2},{policyDigest:'b'.repeat(64)},{issuedAt:700}]){
+  let calls=0;await a.rejects(()=>readWidget({...widget,authenticate:async()=>++calls===1?auth:{...auth,...change}}));
+ }
+});
+test('valid multi-contact authorization connects to held widget only for one exact contact and deal',async()=>{
+ const m=createMultiContactReview(multiConfig);
+ const out=await readWidget({...widget,session:multiToken,authenticate:m.authenticate,permittedDeals:m.permittedDeals,clock:()=>3000});
+ a.deepEqual(out.records.map(x=>x.id),[44]);a.equal(out.expiresAt,63000);
+});
