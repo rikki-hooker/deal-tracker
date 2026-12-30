@@ -17,12 +17,12 @@ test('rejects mismatched deal or person relationship',()=>{a.throws(()=>rehearse
 test('strict date normalization and ambiguous cells preserved for review',()=>{a.equal(date('2/29/2027'),null);a.equal(date('2/29/2028'),'2028-02-29');let issues=[];a.equal(convertCell('Yes','date',(c,v)=>issues.push([c,v])),null);a.equal(convertCell('1/12/2027','task',(c,v)=>issues.push([c,v])),null);a.deepEqual(issues,[['NON_DATE_VALUE','Yes'],['DATE_IN_TASK','1/12/2027']])});
 test('source-only fields not invented; combined stage status needs proof',()=>{let r=[...sample];r[60]='TRUE';r[61]='FALSE';const v=rehearse({...base,rows:[r]});a.equal(v.records[0].values[60],null);a.equal(v.records[0].values[58],null);a.equal(v.records[0].values[63],null);a.ok(v.issues.some(x=>x.code==='COMBINED_STATUS_UNPROVEN'))});
 test('unconfirmed closing date conflict stays flagged',()=>{const v=rehearse({...base,bindings:[{row:4,dealId:101,personId:202}]});a.ok(v.issues.some(x=>x.code==='CLOSING_DATE_CONFLICT'))});
-const auth={accountId:11,userId:22,personId:33},signed={context:'person',account:{id:11},user:{id:22},person:{id:33}};
+const auth={accountId:11,userId:22,personId:33,kind:'passkey',generation:1,policyDigest:'a'.repeat(64),issuedAt:500,expiresAt:900000},signed={context:'person',account:{id:11},user:{id:22},person:{id:33}};
 const summary={id:44,property:'123 Fiction Avenue',status:'Pending',side:'Buyer',price:510000,closing:'2027-01-08',progress:50,deadlines:[{label:'Closing',date:'2027-01-08',state:'later'}],sections:[{label:'Earnest money',done:2,total:2}],private:'must not leave server'};
 const widget={session:'synthetic-session',context:{context:'example-signed',signature:'example-signature'},verifyContext:async()=>signed,authenticate:async()=>auth,permittedDeals:async()=>[44],loadRecord:async()=>({id:44,accountId:11,personId:33}),project:async()=>summary,clock:()=>1000};
 test('authorized widget returns allowlisted summary only',async()=>{const out=await readWidget(widget);a.equal(out.expiresAt,61000);a.equal(out.records[0].property,summary.property);a.ok(!('private' in out.records[0]));a.ok(!('personId' in out.records[0]))});
 test('signed context without authenticated session is rejected',async()=>{await a.rejects(()=>readWidget({...widget,session:''}));await a.rejects(()=>readWidget({...widget,authenticate:async()=>null}))});
-test('different contact, account or user rejected before record load',async()=>{for(const k of Object.keys(auth)){await a.rejects(()=>readWidget({...widget,authenticate:async()=>({...auth,[k]:999}),loadRecord:async()=>a.fail('must not read')}))}});
+test('different contact, account or user rejected before record load',async()=>{for(const k of ['accountId','userId','personId']){await a.rejects(()=>readWidget({...widget,authenticate:async()=>({...auth,[k]:999}),loadRecord:async()=>a.fail('must not read')}))}});
 test('FUB sample or debug contexts fail closed',async()=>{for(const flag of ['example','debugState'])await a.rejects(()=>readWidget({...widget,verifyContext:async()=>({...signed,[flag]:false})}))});
 test('cross-contact storage row and permission drift fail closed',async()=>{await a.rejects(()=>readWidget({...widget,loadRecord:async()=>({id:44,accountId:11,personId:999})}));let calls=0;await a.rejects(()=>readWidget({...widget,permittedDeals:async()=>++calls===1?[44]:[]}))});
 test('session revoked during read fails closed',async()=>{let calls=0;await a.rejects(()=>readWidget({...widget,authenticate:async()=>++calls===1?auth:null}))});
@@ -83,4 +83,43 @@ test('no applicable checklist tasks remain unknown rather than misleading zero p
 test('projector rejects incomplete/malformed stored fields and absent archive state',()=>{
  const r=projectedRecord();a.throws(()=>project({...r,archived:undefined}));a.throws(()=>project({...r,values:r.values.slice(1)}));
  const v=[...r.values];v[5]='invalid';a.throws(()=>project({...r,values:v}));a.throws(()=>createProjector({timeZone:'Not/AZone'}));
+});
+const {createPolicy,createMultiContactReview}=require('../v074/multi-contact-review');
+const multiFixture={targetClass:'isolated-fictional-rehearsal',accountId:11,userId:22,issuedAt:1000,expiresAt:1000000,grants:[{personId:33,dealId:44,generation:1,canEdit:false},{personId:34,dealId:45,generation:2,canEdit:false}]};
+const multiToken='X'.repeat(43);
+const multiClaims=(personId=33,dealId=44,generation=1)=>({kind:'passkey',accountId:11,userId:22,personId,dealId,generation,issuedAt:2000,expiresAt:902000,policyDigest:createPolicy(multiFixture).digest});
+const multiConfig={input:multiFixture,verifyContext:async()=>signed,lookupSession:async()=>multiClaims(),loadGrant:async c=>({...c,generation:c.personId===33?1:2,enabled:true,canEdit:false}),readMembership:async c=>({accountId:c.accountId,userId:c.userId,personId:c.personId,relationshipDealIds:[c.dealId,99],complete:true}),clock:()=>3000};
+test('held multi-contact model has deterministic immutable explicit grants and no write authorization',()=>{
+ const p=createPolicy(multiFixture),reversed=createPolicy({...multiFixture,grants:[...multiFixture.grants].reverse()});
+ a.equal(p.digest,reversed.digest);a.ok(Object.isFrozen(p.grants[0]));a.equal(createMultiContactReview(multiConfig).writeAuthorization,false);
+ for(const c of [{targetClass:'production'},{grants:[...multiFixture.grants,{...multiFixture.grants[0],dealId:61}]},{grants:[{...multiFixture.grants[0],canEdit:true}]}])a.throws(()=>createPolicy({...multiFixture,...c}));
+});
+test('signed approved launch provides only a challenge binding, never a session or authorization for other contacts',async()=>{
+ const m=createMultiContactReview(multiConfig),x=await m.authorizeLaunch({context:'synthetic',signature:'synthetic'});
+ a.equal(x.personId,33);a.equal(x.dealId,44);a.equal(x.readOnly,true);a.ok(!('session' in x));
+ for(const bad of [{...signed,person:{id:99}},{...signed,user:{id:88}},{...signed,account:{id:88}},{...signed,example:false}])await a.rejects(()=>createMultiContactReview({...multiConfig,verifyContext:async()=>bad}).authorizeLaunch({}));
+});
+test('one user can receive distinct correctly bound contact sessions but never union deal access',async()=>{
+ const m=createMultiContactReview(multiConfig),first=await m.authenticate(multiToken);a.deepEqual(await m.permittedDeals(first),[44]);
+ const other=createMultiContactReview({...multiConfig,lookupSession:async()=>multiClaims(34,45,2)}),second=await other.authenticate(multiToken);a.deepEqual(await other.permittedDeals(second),[45]);
+ a.equal(await createMultiContactReview({...multiConfig,lookupSession:async()=>multiClaims(34,44,2)}).authenticate(multiToken),null);
+ await a.rejects(()=>m.permittedDeals({...first,personId:34}));
+});
+test('expired or overlong sessions, wrong policy, passkey method or generation fail closed',async()=>{
+ const good=multiClaims();
+ for(const bad of [{...good,expiresAt:2999},{...good,expiresAt:902001},{...good,policyDigest:'f'.repeat(64)},{...good,generation:2},{...good,kind:'password'},{...good,issuedAt:3001}])a.equal(await createMultiContactReview({...multiConfig,lookupSession:async()=>bad}).authenticate(multiToken),null);
+ a.equal(await createMultiContactReview({...multiConfig,clock:()=>1000000}).authenticate(multiToken),null);
+});
+test('revoked or changed live ACL, incomplete relationship or provider identity fail closed',async()=>{
+ for(const mutate of [c=>({...c,generation:2,enabled:true,canEdit:false}),c=>({...c,generation:1,enabled:false,canEdit:false}),c=>({...c,generation:1,enabled:true,canEdit:true})])a.equal(await createMultiContactReview({...multiConfig,loadGrant:async c=>mutate(c)}).authenticate(multiToken),null);
+ for(const mutate of [p=>({...p,complete:false}),p=>({...p,relationshipDealIds:[99]}),p=>({...p,userId:55})])a.equal(await createMultiContactReview({...multiConfig,readMembership:async c=>mutate(await multiConfig.readMembership(c))}).authenticate(multiToken),null);
+});
+test('revocation during membership recheck cannot issue or return a session',async()=>{
+ let lookups=0;
+ const m=createMultiContactReview({...multiConfig,lookupSession:async()=>++lookups===1?multiClaims():null});a.equal(await m.authenticate(multiToken),null);
+ let active=true;const f=createMultiContactReview({...multiConfig,loadGrant:async c=>({...c,generation:1,enabled:active,canEdit:false})});const s=await f.authenticate(multiToken);active=false;await a.rejects(()=>f.permittedDeals(s));
+});
+test('held widget refuses different signed contact even if both belong to reviewed account',async()=>{
+ const m=createMultiContactReview(multiConfig);
+ await a.rejects(()=>readWidget({...widget,session:multiToken,authenticate:m.authenticate,permittedDeals:m.permittedDeals,verifyContext:async()=>({...signed,person:{id:34}})}));
 });
