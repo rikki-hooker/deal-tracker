@@ -15,8 +15,30 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '22'
-      - name: Check closed release and no automatic deployment
-        run: node -e "const a=require('node:assert/strict');a.equal(require('./vercel.json').git.deploymentEnabled,false);a.equal(require('./v073/activation.json'),null);a.equal(require('./v073-passkey/activation.json'),null)"
+      - name: Check held or exact approved gate-closed review and no automatic deployment
+        run: |
+          node <<'NODE'
+          const a=require('node:assert/strict');
+          const fs=require('node:fs'),crypto=require('node:crypto');
+          a.equal(require('./vercel.json').git.deploymentEnabled,false);
+          a.equal(require('./v073/activation.json'),null);
+          const bytes=fs.readFileSync('./v073-passkey/activation.json');
+          const review=JSON.parse(bytes);
+          if(review!==null){
+            a.equal(crypto.createHash('sha256').update(bytes).digest('hex'),'9fa08840fe0b37ac7856148f91bcebcecb464a94f32ee43b191e8639abbeec84');
+            a.equal(process.env.GITHUB_REF_NAME,'v0.7.3-passkey-preparation');
+            a.equal(review.schema,1);
+            a.equal(review.branch,'v0.7.3-passkey-preparation');
+            a.equal(review.scope,'single-fictional-hosted-passkey-preview');
+            a.equal(review.connectionBudget,30);
+            a.equal(review.enrollmentAllowed,false);
+            a.ok(Number.isSafeInteger(review.issuedAt)&&Number.isSafeInteger(review.expiresAt));
+            a.equal(review.expiresAt-review.issuedAt,21600000);
+            const now=Date.now();
+            a.ok(review.issuedAt<=now&&now<review.expiresAt);
+          }
+          console.log(review===null?'TRACKED_HELD_REVIEW_PASS':'EXACT_GATE_CLOSED_REVIEW_PASS');
+          NODE
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Audit runtime dependencies
@@ -41,9 +63,9 @@ jobs:
           node --test v073-passkey/control-role-core.test.cjs v073-passkey/control-role-recovery.test.cjs v073-passkey/control-role-admin.test.cjs
           node v073-passkey/control-role-pg18-fixture.cjs > /tmp/tracker-control-role-fixture.sql
           docker run --rm --network none --user postgres --entrypoint bash -v "$PWD/v073-passkey/control-role-pg18-test.sh:/fixture.sh:ro" -i postgres:18.7 /fixture.sh < /tmp/tracker-control-role-fixture.sql
-      - name: Mounted entry remains closed with no external access
+      - name: Mounted entry denies held or wrong-origin access without external access
         run: |
-          node --input-type=module -e "import assert from 'node:assert/strict'; import entry from './api/tracker.mjs'; globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,503); console.log('MOUNTED_ENTRY_CLOSED_PASS')"
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {createRequire} from 'node:module'; import entry from './api/tracker.mjs'; const req=createRequire(import.meta.url),review=req('./v073-passkey/activation.json'); if(review!==null){req('./v073-passkey/preview').reviewOK(review,Date.now());assert.equal(review.enrollmentAllowed,false)} globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,review===null?503:403); console.log('MOUNTED_ENTRY_DENIAL_PASS')"
           node -e "const a=require('node:assert/strict'),lib=require('@simplewebauthn/server');a.equal(typeof lib.verifyAuthenticationResponse,'function');a.equal(require('./package-lock.json').packages['node_modules/@simplewebauthn/server'].version,'14.2.1');console.log('PINNED_LIBRARY_PASS')"
       - name: Ensure tracked lock remains unchanged
         run: git diff --exit-code -- package-lock.json

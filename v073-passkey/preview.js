@@ -28,6 +28,8 @@ function parse(env,r,options,approvedPasswordFormat,clock=Date.now){
 const assets={'/launch':['v073-passkey/launch.html','text/html; charset=utf-8'],'/launch.js':['v073-passkey/launch.js','application/javascript'],'/workspace':['v070/interface.html','text/html; charset=utf-8'],'/pilot.js':[['engine.js','v068/workflow.js','v070/interface.js'],'application/javascript'],'/pilot.css':['v068/interface.css','text/css'],'/embed.js':['v070/embed.js','application/javascript']};
 function page(files,type,frame){const body=(Array.isArray(files)?files:[files]).map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n;\n');return new Response(body,{headers:{'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self'"+(frame?' https://eia.followupboss.com':'')+"; style-src 'self'; connect-src 'self'; frame-ancestors "+(frame||"'none'")+"; base-uri 'none'; form-action 'none'; object-src 'none'"}})}
 function validPath(x){return x==='/embedded'||Object.hasOwn(assets,x)||paths.has(x)||record(x)}
+// Fixed-label server-only diagnostics: no request, identity, credential, or exception data.
+function logInit(status){try{console.info('V073_HOSTED_INITIALIZATION_'+status+' nodeMajor='+process.versions.node.split('.')[0])}catch{}}
 // Caller must inject pinned existing modules. Mounted only on the separate passkey candidate branch.
 function createPreview({review,env,Pool,send,deps,clock=Date.now}){
  const r=review===null?null:JSON.parse(JSON.stringify(review));let live=null,initializing=null,retryAt=0;
@@ -56,7 +58,7 @@ function createPreview({review,env,Pool,send,deps,clock=Date.now}){
  return async req=>{try{
   reviewOK(r,clock());const u=new URL(req.url);
   if(u.origin!==r.origin||!validPath(u.pathname)||req.headers.get('host')!==u.host||req.headers.get('x-forwarded-host')!==u.host||req.headers.get('x-forwarded-proto')!=='https'||!isIP(req.headers.get('x-vercel-forwarded-for')||'')||req.headers.has('authorization'))return denied(403);
-  if(!live){if(clock()<retryAt)return denied(503);if(!initializing)initializing=init().then(x=>{live=x;return x},()=>{retryAt=clock()+5000;return null}).finally(()=>{initializing=null});if(!await initializing)return denied(503)}
+  if(!live){if(clock()<retryAt)return denied(503);if(!initializing)initializing=init().then(x=>{logInit('PASS');live=x;return x},()=>{logInit('HOLD');retryAt=clock()+5000;return null}).finally(()=>{initializing=null});if(!await initializing)return denied(503)}
   reviewOK(r,clock());if(active>=2)return denied(503);active++;try{return await live.dispatch(req)}finally{active--}
  }catch{return denied(503)}};
 }
