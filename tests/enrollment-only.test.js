@@ -124,7 +124,19 @@ test('enrollment-only logout clears browser cookies without revoking server sess
 
 test('enrollment routes use exact uncaptured Vercel rewrites ahead of legacy catch-all; allowlist remains strict',()=>{
  const v=require('../vercel.json');
- const expected=['/embedded','/launch','/launch.js','/pilot.css','/embed.js','/logout','/passkey/enroll/start','/passkey/enroll/register','/passkey/enroll/possession'];
+ const expected=['/embedded','/launch','/launch.js','/pilot.css','/embed.js','/logout','/passkey/enroll/start','/passkey/enroll/register','/passkey/enroll/possession','/workspace','/pilot.js','/session/ready','/records','/passkey/start','/passkey/complete'];
  a.equal(v.git.deploymentEnabled,false);a.deepEqual(v.rewrites,[{source:'/',destination:'/api/tracker'},...expected.map(source=>({source,destination:'/api/tracker'})),{source:'/:path*',destination:'/api/tracker'}]);
  for(const [p,m] of [['/launch?path=launch','GET'],['/embedded?context=a&signature=b&path=embedded','GET'],['/passkey/enroll/start?path=passkey/enroll/start','POST']])a.equal(permits(req(p,m)),false);
+});
+
+test('mounted presentation uses closed gate and never constructs runtime storage or business handlers',async()=>{
+ const review={...record,scope:require('../v073-passkey/presentation-admission').SCOPE,enrollmentAllowed:false};
+ const state={enabled:false,draining:true},f=previewFixture(review,state);
+ for(const [p,m] of [['/passkey/enroll/start','POST'],['/records/4','PATCH'],['/records/4/history','GET'],['/session/resume','POST']])a.equal((await f.run(req(p,m))).status,403);
+ a.deepEqual(f.logs,[]);
+ a.equal((await f.run(req('/logout','POST'))).status,200);
+ a.ok(f.logs.includes('dark'));a.ok(!f.logs.includes('storage-init'));a.ok(!f.logs.includes('business-init'));
+ a.equal((await f.run(req('/records','GET'))).status,401);
+ state.enabled=true;state.draining=false;
+ a.equal((await f.run(req('/logout','POST'))).status,503);
 });

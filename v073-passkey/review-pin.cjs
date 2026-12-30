@@ -5,6 +5,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto');
 const BRANCH='v0.7.3-passkey-preparation';
 const ORIGINAL='single-fictional-hosted-passkey-preview';
 const ENROLLMENT='single-fictional-hosted-passkey-enrollment-only';
+const PRESENTATION='single-fictional-hosted-passkey-presentation-only';
 const approved=new Map([
  ['9fa08840fe0b37ac7856148f91bcebcecb464a94f32ee43b191e8639abbeec84',[ORIGINAL,false,21600000]],
  ['856abf6fcce65df363b703db29206e579e12ef5b40ab05b6c187ebfef5bcfc8b',[ORIGINAL,true,21600000]],
@@ -27,8 +28,9 @@ function validateExactReview(bytes,branch,now=Date.now()){
  assert.equal(review.expiresAt-review.issuedAt,duration);
  assert.ok(duration>0&&duration<=21600000);
  assert.ok(review.issuedAt<=now&&now<review.expiresAt);
- if(scope===ENROLLMENT){
-  assert.equal(enrollmentAllowed,true);
+ if(scope===PRESENTATION)assert.equal(enrollmentAllowed,false);
+ if(scope===ENROLLMENT||scope===PRESENTATION){
+  if(scope===ENROLLMENT)assert.equal(enrollmentAllowed,true);
   // Runtime validates the canonical serialization; CI also validates exact tracked bytes.
   assert.ok(bytes.equals(Buffer.from(JSON.stringify(review,null,2)+'\n')));
  }
@@ -37,7 +39,7 @@ function validateExactReview(bytes,branch,now=Date.now()){
 // Leave the original runtime review path unchanged. Never mount a new mode merely
 // because a structurally valid JSON review was supplied. No provider/env/DB lookup.
 function mountReview(review,branch,now=Date.now()){
- if(review?.scope!==ENROLLMENT)return review;
+ if(![ENROLLMENT,PRESENTATION].includes(review?.scope))return review;
  try{
   return validateExactReview(Buffer.from(JSON.stringify(review,null,2)+'\n'),branch,now);
  }catch{return null}

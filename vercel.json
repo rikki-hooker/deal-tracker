@@ -44,13 +44,37 @@
       "destination": "/api/tracker"
     },
     {
+      "source": "/workspace",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/pilot.js",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/session/ready",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/records",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/passkey/start",
+      "destination": "/api/tracker"
+    },
+    {
+      "source": "/passkey/complete",
+      "destination": "/api/tracker"
+    },
+    {
       "source": "/:path*",
       "destination": "/api/tracker"
     }
   ],
   "functions": {
     "api/tracker.mjs": {
-      "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json,v073/activation.json,v073-passkey/activation.json,v073-passkey/launch.html,v073-passkey/launch.js}"
+      "includeFiles": "{engine.js,demo-data.json,v068/**,v070/**,v072/activation.json,v073/activation.json,v073-passkey/activation.json,v073-passkey/launch.html,v073-passkey/launch.js,v073-passkey/presentation-launch.html,v073-passkey/presentation-launch.js,v073-passkey/presentation-interface.js,v073-passkey/presentation-workspace.html}"
     }
   },
   "buildCommand": "node v073/prepare-static-output.js",

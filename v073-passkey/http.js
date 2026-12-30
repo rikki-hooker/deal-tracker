@@ -9,13 +9,14 @@ const bad=status=>reply(status,{error:'Unavailable'});
 const paths=new Set(['/passkey/start','/passkey/complete','/passkey/enroll/start','/passkey/enroll/register','/passkey/enroll/possession','/session/ready','/session/resume','/logout','/records']);
 const record=p=>/^\/records\/[1-9]\d*(?:\/history)?$/.test(p);
 // Mount exclusively behind v049/vercel-adapter and guardedCloud. No HTTP operator routes.
-function sessionHandler({origin,auth,route,limit,fields,enrollmentAllowed=false,enrollmentOnly=false}){
+function sessionHandler({origin,auth,route,limit,fields,enrollmentAllowed=false,enrollmentOnly=false,presentationOnly=false}){
  if(new URL(origin).origin!==origin||!origin.startsWith('https:')||typeof route!=='function'||typeof limit!=='function')throw Error('Configuration');
  return async(req,key)=>{try{
   const u=new URL(req.url),p=u.pathname,m=req.method;
   if(u.origin!==origin||u.search||req.headers.has('authorization')||(!paths.has(p)&&!record(p))||typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))return bad(403);
   // A second boundary prevents session or business dispatch if an enrollment-only caller is misrouted.
   if(enrollmentOnly&&(!enrollmentAllowed||m!=='POST'||!['/logout','/passkey/enroll/start','/passkey/enroll/register','/passkey/enroll/possession'].includes(p)))return bad(403);
+  if(presentationOnly&&(enrollmentAllowed||!((m==='GET'&&['/session/ready','/records'].includes(p))||(m==='POST'&&['/logout','/passkey/start','/passkey/complete'].includes(p)))))return bad(403);
   const site=req.headers.get('sec-fetch-site');
   if(m==='GET'){if(!['same-origin','none'].includes(site)||req.headers.has('origin')&&req.headers.get('origin')!==origin)return bad(403)}
   else if(!['POST','PATCH'].includes(m)||site!=='same-origin'||req.headers.get('origin')!==origin||req.headers.get('content-type')!=='application/json'||req.headers.get('x-tracker-request')!=='1')return bad(403);

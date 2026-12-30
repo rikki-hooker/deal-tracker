@@ -1,7 +1,7 @@
 name: V0.7.3 passkey candidate targeted offline validation
 on:
   push:
-    branches: [v0.7.3-passkey-preparation, v0.7.3-enrollment-only-held-review]
+    branches: [v0.7.3-passkey-preparation, v0.7.3-enrollment-only-held-review, v0.7.3-presentation-held-review]
 permissions:
   contents: read
 jobs:
@@ -25,7 +25,7 @@ jobs:
           a.equal(require('./v073/activation.json'),null);
           const bytes=fs.readFileSync('./v073-passkey/activation.json');
           const review=validateExactReview(bytes,process.env.GITHUB_REF_NAME,Date.now());
-          if(process.env.GITHUB_REF_NAME==='v0.7.3-enrollment-only-held-review')a.equal(review,null);
+          if(['v0.7.3-enrollment-only-held-review','v0.7.3-presentation-held-review'].includes(process.env.GITHUB_REF_NAME))a.equal(review,null);
           console.log(review===null?'TRACKED_HELD_REVIEW_PASS':'EXACT_GATE_CLOSED_REVIEW_PASS');
           NODE
       - name: Install locked dependencies
@@ -33,7 +33,7 @@ jobs:
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=moderate
       - name: Targeted candidate HTTP and migration guard tests
-        run: node --test tests/v073-passkey-hosted.test.js tests/enrollment-only.test.js tests/review-pin.test.cjs
+        run: node --test tests/v073-passkey-hosted.test.js tests/enrollment-only.test.js tests/review-pin.test.cjs tests/presentation-only.test.js
       - name: Targeted provisioned-state recovery plan (offline)
         run: |
           node --check v073-passkey/mac-provisioned-recovery.cjs
@@ -54,7 +54,7 @@ jobs:
           docker run --rm --network none --user postgres --entrypoint bash -v "$PWD/v073-passkey/control-role-pg18-test.sh:/fixture.sh:ro" -i postgres:18.7 /fixture.sh < /tmp/tracker-control-role-fixture.sql
       - name: Mounted entry denies held or wrong-origin access without external access
         run: |
-          VERCEL_GIT_COMMIT_REF="$GITHUB_REF_NAME" node --input-type=module -e "import assert from 'node:assert/strict'; import {createRequire} from 'node:module'; import entry from './api/tracker.mjs'; const req=createRequire(import.meta.url),review=req('./v073-passkey/activation.json'); if(review!==null){req('./v073-passkey/preview').reviewOK(review,Date.now());const fs=req('node:fs'),pin=req('./v073-passkey/review-pin.cjs');assert.deepEqual(pin.validateExactReview(fs.readFileSync('./v073-passkey/activation.json'),process.env.GITHUB_REF_NAME,Date.now()),review)} globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,review===null?503:403); console.log('MOUNTED_ENTRY_DENIAL_PASS')"
+          node --input-type=module -e "import assert from 'node:assert/strict'; import {createRequire} from 'node:module'; import entry from './api/tracker.mjs'; const req=createRequire(import.meta.url),review=req('./v073-passkey/activation.json'); if(review!==null){req('./v073-passkey/preview').reviewOK(review,Date.now());const fs=req('node:fs'),pin=req('./v073-passkey/review-pin.cjs');assert.deepEqual(pin.validateExactReview(fs.readFileSync('./v073-passkey/activation.json'),process.env.GITHUB_REF_NAME,Date.now()),review)} globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,review===null?503:403); console.log('MOUNTED_ENTRY_DENIAL_PASS')"
           node -e "const a=require('node:assert/strict'),lib=require('@simplewebauthn/server');a.equal(typeof lib.verifyAuthenticationResponse,'function');a.equal(require('./package-lock.json').packages['node_modules/@simplewebauthn/server'].version,'14.2.1');console.log('PINNED_LIBRARY_PASS')"
       - name: Ensure tracked lock remains unchanged
         run: git diff --exit-code -- package-lock.json

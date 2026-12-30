@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Elysse Transaction Manager</title>
+<link rel="stylesheet" href="/pilot.css">
+</head>
+<body>
+<header><div class="header-inner"><div><b class="brand">TEAM ELYSSE</b><h1>Transaction Manager</h1><div class="version">V0.7.3 · Read-only presentation</div></div><button id="logout" hidden>Sign out</button></div></header>
+<main>
+<section id="login-panel" class="panel login-panel"><h2>Authorization required</h2><p>Open Deal Tracker from the approved Follow Up Boss contact to sign in.</p></section>
+<div id="notice" class="notice" role="status" aria-live="polite"></div>
+<section id="workspace" hidden>
+<div class="workspace-heading"><div><h2>Deals</h2><p>Fictional example checklist and deadlines. No changes are saved or sent to FUB.</p></div></div>
+<section class="panel toolbar" aria-label="Deal filters">
+<nav aria-label="Deal views"><button id="active" aria-pressed="true">Active Deals</button><button id="closed" aria-pressed="false">Closed Deals</button></nav>
+<div class="filters">
+<label for="search">Search property or client<input id="search" type="search" placeholder="Search property or client"></label>
+<label for="side-filter">Representation<select id="side-filter"><option value="">All</option><option>Buyer</option><option>Seller</option></select></label>
+<label for="sort">Sort by<select id="sort"><option value="default">Default</option><option value="closing">Closing date</option><option value="address">Property</option><option value="urgency">Next deadline</option><option value="completion">Completion (low to high)</option></select></label>
+<label for="deadline-filter">Deadline status<select id="deadline-filter"><option value="">All</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="upcoming">Next 7 days</option><option value="later">Later</option><option value="none">No open dated deadlines</option></select></label>
+</div>
+<div class="options"><label><input id="show-all" type="checkbox">Show all 64 fields</label></div>
+</section>
+<section id="deadline-summary" class="deadline-summary" aria-label="Open deadline summary" aria-live="polite"></section>
+
+<div class="dashboard"><section aria-label="Deal list"><div id="count" aria-live="polite"></div><div id="list"></div></section><section id="detail" aria-label="Transaction checklist"></section></div>
+
+</section>
+</main>
+<script src="/pilot.js"></script>
+</body></html>
