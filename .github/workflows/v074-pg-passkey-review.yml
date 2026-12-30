@@ -1,0 +1,30 @@
+name: V0.7.4 held PostgreSQL WebAuthn integration
+on:
+  push:
+    branches: [v0.7.4-live-data-widget-held-review]
+    paths:
+      - 'v074-review/database/pg18-integrated*'
+      - 'v074-review/v074/pg-repository-review.js'
+      - 'v074-review/v074/multi-contact*.js'
+      - 'v074-review/tests/v074-pg-passkey.test.js'
+      - '.github/workflows/v074-pg-passkey-review.yml'
+permissions:
+  contents: read
+jobs:
+  integrated-fictional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Verify held activation and pinned data and WebAuthn dependencies
+        run: node -e "const a=require('node:assert/strict');for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false);let p=require('./package-lock.json').packages;a.equal(p['node_modules/@simplewebauthn/server'].version,'14.2.1');a.equal(p['node_modules/pg'].version,'8.16.3')"
+      - name: Install locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rehearse actual database and signed synthetic assertions with no network
+        run: |
+          docker run --rm --network none --user postgres --entrypoint bash -v "$PWD:/repo:ro" -v "$(readlink -f "$(command -v node)"):/node:ro" postgres:18.7 /repo/v074-review/database/pg18-integrated.sh
