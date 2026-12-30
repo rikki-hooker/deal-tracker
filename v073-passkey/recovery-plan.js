@@ -14,14 +14,15 @@ function localRoleSQL(source){
  const lines=['CREATE ROLE neon_superuser NOLOGIN NOSUPERUSER NOBYPASSRLS;'];
  for(const r of source.roles){
   a.equal(r.rolconfig,null);a.equal(r.rolvaliduntil,null);
-  a.equal(r.rolsuper,false);a.equal(r.rolreplication,false);
+  a.equal(r.rolsuper,false);a.equal(typeof r.rolreplication,'boolean');
   a.equal(r.rolcanlogin,GROUPS.includes(r.name)?false:true);
-  if(r.name!==OWNER){a.equal(r.rolcreaterole,false);a.equal(r.rolcreatedb,false);a.equal(r.rolbypassrls,false)}
-  a.ok(Number.isSafeInteger(r.rolconnlimit)&&[-1,6,10].includes(r.rolconnlimit));
+  if(r.name!==OWNER){a.equal(r.rolreplication,false);a.equal(r.rolcreaterole,false);a.equal(r.rolcreatedb,false);a.equal(r.rolbypassrls,false)}
+  a.ok(Number.isSafeInteger(r.rolconnlimit)&&r.rolconnlimit>=-1&&r.rolconnlimit<=2147483647);
+  if(r.name!==OWNER)a.equal(r.rolconnlimit,GROUPS.includes(r.name)?-1:r.name==='tracker_staging_auth'?10:6);
   lines.push('CREATE ROLE '+quote(r.name)+' '+[
     b(r.rolcanlogin,'LOGIN','NOLOGIN'),b(r.rolinherit,'INHERIT','NOINHERIT'),
     b(r.rolcreaterole,'CREATEROLE','NOCREATEROLE'),b(r.rolcreatedb,'CREATEDB','NOCREATEDB'),
-    b(r.rolbypassrls,'BYPASSRLS','NOBYPASSRLS'),'NOSUPERUSER NOREPLICATION CONNECTION LIMIT '+r.rolconnlimit].join(' ')+';');
+    b(r.rolbypassrls,'BYPASSRLS','NOBYPASSRLS'),b(r.rolreplication,'REPLICATION','NOREPLICATION'),'NOSUPERUSER CONNECTION LIMIT '+r.rolconnlimit].join(' ')+';');
  }
  a.ok(Array.isArray(source.members)&&source.members.length<=32);
  for(const m of source.members)a.ok([ADMIN,OWNER].includes(m.grantor)&&NAMES.has(m.role)&&NAMES.has(m.member)&&m.role!==m.member);
