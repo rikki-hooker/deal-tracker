@@ -35,6 +35,12 @@ jobs:
         run: |
           export RAW_PRIVILEGE_SQL="$(node -e "process.stdout.write(require('./v073-passkey/migration-plan').RAW_PRIVILEGE_SQL)")"
           docker run --rm --network none --user postgres --entrypoint bash -e RAW_PRIVILEGE_SQL -i postgres:18.7 -s < v073-passkey/raw-privilege-pg-test.sh
+      - name: Restricted control-role coordinator checks (offline only)
+        run: |
+          for file in v073-passkey/control-role-*.cjs v073-passkey/mac-control-role-*.cjs; do node --check "$file"; done
+          node --test v073-passkey/control-role-core.test.cjs v073-passkey/control-role-recovery.test.cjs
+          node v073-passkey/control-role-pg18-fixture.cjs > /tmp/tracker-control-role-fixture.sql
+          docker run --rm --network none --user postgres --entrypoint bash -v "$PWD/v073-passkey/control-role-pg18-test.sh:/fixture.sh:ro" -i postgres:18.7 /fixture.sh < /tmp/tracker-control-role-fixture.sql
       - name: Mounted entry remains closed with no external access
         run: |
           node --input-type=module -e "import assert from 'node:assert/strict'; import entry from './api/tracker.mjs'; globalThis.fetch=()=>{throw Error('External request forbidden')}; const r=await entry.fetch(new Request('https://fixture.invalid/')); assert.equal(r.status,503); console.log('MOUNTED_ENTRY_CLOSED_PASS')"

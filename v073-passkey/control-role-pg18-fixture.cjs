@@ -1,0 +1,49 @@
+'use strict';
+// Generates a disposable PG18 validation script from the exact coordinator queries.
+// No credentials or network I/O. Executed by the network-disabled CI container.
+const a=require('node:assert/strict'),K=require('./control-role-core.cjs'),crypto=require('node:crypto');
+const canon=x=>Array.isArray(x)?x.map(canon):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canon(x[k])])):x;
+const fp=x=>crypto.createHash('sha256').update(JSON.stringify(canon(x))).digest('hex');
+const op='tracker_release_operator',ap='tracker_release_approver';
+const make=(schema,name)=>({schema,name,args:''});
+const functions={[op]:[make('public','tracker_begin_drain'),make('tracker_passkey','activate'),make('tracker_passkey','begin_enrollment'),make('tracker_passkey','revoke_scope')],[ap]:[make('public','tracker_approve_release'),make('tracker_passkey','approve')]};
+const baseline={public:{acl:[]},passkey:{acl:[]}};for(const [g,fs] of Object.entries(functions))for(const f of fs)baseline[f.schema==='public'?'public':'passkey'].acl.push({kind:'function',obj:f.name,sub:'',grantee:g});
+const lit=s=>"'"+s.replace(/'/g,"''")+"'";
+const good={elevated:false,schemaCreate:false,databaseCreate:false,temp:false,connect:true,publicUsage:true,passkeyUsage:true,ownerSet:false,crossSet:false,groupSet:false,rawAccess:false,ownership:false};
+const assertions=[],raw=[];
+const c={async query(q,v){const role=v[0],g=K.ROLES[role]||role;let rows;
+ if(q.includes('SELECT n.nspname::text AS schema'))rows=functions[g];else if(q.includes('AS "rawAccess"'))rows=[good];else if(q.includes('SELECT rolname::text AS role'))rows=[{role:g}];else throw Error('unexpected query');
+ const sql=q.replace(/\$(\d+)/g,(_,i)=>lit(v[Number(i)-1]));assertions.push({sql,rows});if(q.includes('AS "rawAccess"'))raw.push(sql);return {rows};}};
+async function main(){await K.inspectEffective(c,fp,baseline);
+ console.log(`DO $$ BEGIN IF current_setting('listen_addresses')<>'' OR inet_client_addr() IS NOT NULL OR current_setting('server_version_num')::int NOT BETWEEN 180000 AND 189999 THEN RAISE EXCEPTION 'wrong isolated cluster'; END IF; END $$;
+ CREATE ROLE neondb_owner LOGIN CREATEROLE;
+ CREATE ROLE neon_superuser NOLOGIN;
+ CREATE ROLE tracker_passkey_owner NOLOGIN;
+ CREATE ROLE tracker_release_operator NOLOGIN;
+ CREATE ROLE tracker_release_approver NOLOGIN;
+ GRANT tracker_release_operator,tracker_release_approver TO neondb_owner WITH ADMIN TRUE, INHERIT FALSE, SET FALSE;
+ REVOKE ALL ON DATABASE postgres FROM PUBLIC;
+ GRANT CONNECT ON DATABASE postgres TO tracker_release_operator,tracker_release_approver;
+ REVOKE ALL ON SCHEMA public FROM PUBLIC;
+ GRANT USAGE ON SCHEMA public TO tracker_release_operator,tracker_release_approver;
+ CREATE SCHEMA tracker_passkey AUTHORIZATION tracker_passkey_owner;
+ GRANT USAGE ON SCHEMA tracker_passkey TO tracker_release_operator,tracker_release_approver;
+ CREATE TABLE public.fixture(id int PRIMARY KEY);
+ CREATE TABLE tracker_passkey.fixture(id int PRIMARY KEY);
+ CREATE SEQUENCE tracker_passkey.fixture_seq;
+ `);
+ for(const [g,fs] of Object.entries(functions))for(const f of fs){const qualified=f.schema+'.'+f.name+'()';console.log(`CREATE FUNCTION ${qualified} RETURNS int LANGUAGE sql AS 'SELECT 1'; REVOKE ALL ON FUNCTION ${qualified} FROM PUBLIC; GRANT EXECUTE ON FUNCTION ${qualified} TO ${g};`)}
+ console.log('SET SESSION AUTHORIZATION neondb_owner;\n'+K.stageQueries('roles').join(';\n')+';\nRESET SESSION AUTHORIZATION;');
+ const memberQuery=`SELECT r.rolname::text AS role,m.rolname::text AS member,g.rolname::text AS grantor,am.admin_option AS admin,am.inherit_option AS inh,am.set_option AS can_set FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.roleid JOIN pg_roles m ON m.oid=am.member JOIN pg_roles g ON g.oid=am.grantor WHERE r.rolname IN ('${K.NAMES.join("','")}') OR m.rolname IN ('${K.NAMES.join("','")}')`;
+ console.log(`DO $$ BEGIN IF (SELECT count(*) FROM (${memberQuery}) z)<>4 OR EXISTS(SELECT 1 FROM (${memberQuery}) z WHERE NOT to_jsonb(z) <@ ANY(ARRAY[${K.members().map(x=>lit(JSON.stringify(x))+'::jsonb').join(',')}])) THEN RAISE EXCEPTION 'creator or membership grantor mismatch'; END IF; END $$;`);
+ console.log(`DO $$ BEGIN IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('${K.NAMES.join("','")}') AND NOT rolcanlogin AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb AND NOT rolreplication AND NOT rolbypassrls AND rolinherit AND rolconnlimit=1)<>2 THEN RAISE EXCEPTION 'NOLOGIN profile'; END IF; END $$;`);
+ for(const {sql,rows} of assertions)console.log(`DO $$ BEGIN IF (SELECT coalesce(jsonb_agg(to_jsonb(z)), '[]'::jsonb) FROM (${sql}) z) IS DISTINCT FROM ${lit(JSON.stringify(rows))}::jsonb THEN RAISE EXCEPTION 'effective role fixture mismatch'; END IF; END $$;`);
+ // Confirm that the exact deployed raw-privilege SQL detects a column-only grant, sequence grant, and table grant.
+ for(const [i,grant,revoke] of [[0,'GRANT SELECT(id) ON tracker_passkey.fixture TO tracker_staging_operator','REVOKE SELECT(id) ON tracker_passkey.fixture FROM tracker_staging_operator'],[1,'GRANT USAGE ON SEQUENCE tracker_passkey.fixture_seq TO tracker_staging_approver','REVOKE USAGE ON SEQUENCE tracker_passkey.fixture_seq FROM tracker_staging_approver'],[1,'GRANT SELECT ON public.fixture TO tracker_staging_approver','REVOKE SELECT ON public.fixture FROM tracker_staging_approver']]){
+  console.log(grant+';');console.log(`DO $$ BEGIN IF (SELECT z."rawAccess" FROM (${raw[i]}) z) IS DISTINCT FROM true THEN RAISE EXCEPTION 'missed raw privilege'; END IF; END $$;`);console.log(revoke+';');
+ }
+ console.log('SET SESSION AUTHORIZATION neondb_owner;\n'+K.stageQueries('login').join(';\n')+';\nRESET SESSION AUTHORIZATION;');
+ for(const role of K.NAMES){console.log('SET SESSION AUTHORIZATION '+role+'; BEGIN READ ONLY;');for(const {sql,rows} of assertions)console.log(`DO $$ BEGIN IF (SELECT coalesce(jsonb_agg(to_jsonb(z)), '[]'::jsonb) FROM (${sql}) z) IS DISTINCT FROM ${lit(JSON.stringify(rows))}::jsonb THEN RAISE EXCEPTION 'restricted session privilege mismatch'; END IF; END $$;`);console.log('ROLLBACK; RESET SESSION AUTHORIZATION;');}
+ console.log(`DO $$ BEGIN IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('${K.NAMES.join("','")}') AND rolcanlogin AND rolconnlimit=1)<>2 THEN RAISE EXCEPTION 'LOGIN profile'; END IF; END $$; SELECT 'PG18_CONTROL_ROLE_FIXTURE_PASS';`);
+}
+main().catch(()=>{process.exitCode=1});
