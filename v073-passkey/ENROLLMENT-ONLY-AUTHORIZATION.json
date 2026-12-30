@@ -1,0 +1,18 @@
+{
+  "format": "v073-enrollment-only-policy-authorization-1",
+  "scope": "single-fictional-hosted-passkey-enrollment-only",
+  "approval": "Operator explicitly authorized distinct enrollment-only admission policy in conversation 2026-12-30, subject to verified controls; not business release.",
+  "old_manifest_sha256": "856abf6fcce65df363b703db29206e579e12ef5b40ab05b6c187ebfef5bcfc8b",
+  "new_manifest_sha256": "eb300195952ec4340204a3976ae14d3b041940ee81b3a504e5f663d4ff839cf4",
+  "held_review_commit": "d9f0c761e552f904cd8505062b4d82438db55820",
+  "held_ci_run": 52792007869,
+  "held_ci_result": "success",
+  "evidence_register": "Existing previously authorized non-secret evidence digests preserved exactly. No new proof values invented.",
+  "single_scope_evidence": "Operator-reported V073_EXISTING_SINGLE_SCOPE_RECONCILIATION_PASS; private exact receipt requested for enrollment before any credential write.",
+  "capacity_receipt": "Operator-reported V073_TESTING_CAPACITY_GATE_READONLY_PASS, 2026-12-30T15:46:43.785Z, 98 observed headroom",
+  "enrollment_writes": "Not performed by this commit. Requires local authenticated receipt and verified distinct role custody, signed FUB launch, physical proof, separate credential approval.",
+  "business_release_activation_authorized": false,
+  "production_deployment_authorized": false,
+  "issued_at": 1798653282580,
+  "expires_at": 1798674882580
+}

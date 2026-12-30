@@ -7,7 +7,8 @@ const ORIGINAL='single-fictional-hosted-passkey-preview';
 const ENROLLMENT='single-fictional-hosted-passkey-enrollment-only';
 const approved=new Map([
  ['9fa08840fe0b37ac7856148f91bcebcecb464a94f32ee43b191e8639abbeec84',[ORIGINAL,false,21600000]],
- ['856abf6fcce65df363b703db29206e579e12ef5b40ab05b6c187ebfef5bcfc8b',[ORIGINAL,true,21600000]]
+ ['856abf6fcce65df363b703db29206e579e12ef5b40ab05b6c187ebfef5bcfc8b',[ORIGINAL,true,21600000]],
+ ['eb300195952ec4340204a3976ae14d3b041940ee81b3a504e5f663d4ff839cf4',[ENROLLMENT,true,21600000]]
 ]);
 function validateExactReview(bytes,branch,now=Date.now()){
  assert.ok(Buffer.isBuffer(bytes));
