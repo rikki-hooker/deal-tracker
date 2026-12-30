@@ -42,4 +42,36 @@ function recoveryDbACL(source){
  for(const x of expected){a.equal(x.obj,'neondb');a.equal(x.sub,'');a.ok([OWNER,ADMIN].includes(x.grantor));a.ok(x.grantee==='PUBLIC'||NAMES.has(x.grantee));a.ok(['CONNECT','CREATE','TEMPORARY'].includes(x.privilege));a.equal(typeof x.grantable,'boolean')}
  return expected;
 }
-module.exports={localRoleSQL,recoveryDbACL};
+
+// Only apply a finite delta on the disposable local database. Never normalize
+// away a grantor, grant option or privilege difference.
+const aclKey=x=>JSON.stringify([x.kind,x.obj,x.sub,x.grantor,x.grantee,x.privilege,x.grantable]);
+function aclDifference(expected,actual){
+ const e=new Set(expected.map(aclKey)),v=new Set(actual.map(aclKey));
+ a.equal(e.size,expected.length);a.equal(v.size,actual.length);
+ return {missing:expected.filter(x=>!v.has(aclKey(x))),unexpected:actual.filter(x=>!e.has(aclKey(x)))};
+}
+function dbAclRepairSQL(expected,actual){
+ const e=recoveryDbACL({acl:expected}),v=recoveryDbACL({acl:actual});
+ const key=x=>JSON.stringify([x.grantor,x.grantee,x.privilege]);
+ const em=new Map(e.map(x=>[key(x),x])),vm=new Map(v.map(x=>[key(x),x]));
+ a.equal(em.size,e.length);a.equal(vm.size,v.length);
+ const principal=x=>x==='PUBLIC'?'PUBLIC':quote(x);
+ const lines=['BEGIN;'];
+ const as=(row,sql)=>{lines.push('SET SESSION AUTHORIZATION '+quote(row.grantor)+';',sql,'RESET SESSION AUTHORIZATION;')};
+ for(const row of v){
+  const desired=em.get(key(row));
+  if(!desired)as(row,'REVOKE '+row.privilege+' ON DATABASE neondb FROM '+principal(row.grantee)+' RESTRICT;');
+  else if(row.grantable&&!desired.grantable)as(row,'REVOKE GRANT OPTION FOR '+row.privilege+' ON DATABASE neondb FROM '+principal(row.grantee)+' RESTRICT;');
+ }
+ for(const row of e){
+  const existing=vm.get(key(row));
+  if(!existing||row.grantable&&!existing.grantable){
+   a.ok(row.grantee!=='PUBLIC'||!row.grantable);
+   as(row,'GRANT '+row.privilege+' ON DATABASE neondb TO '+principal(row.grantee)+(row.grantable?' WITH GRANT OPTION':'')+';');
+  }
+ }
+ lines.push('COMMIT;');return lines.join('\n')+'\n';
+}
+module.exports={localRoleSQL,recoveryDbACL,aclDifference,dbAclRepairSQL};
+
