@@ -56,7 +56,7 @@ function createMultiContactReview({input,verifyContext,lookupSession,loadGrant,r
   const g=listed(c);await current(c,g);
   // A challenge issuer must bind its proof to these claims and the original
   // signed context digest. This alone is NOT a session or proof of possession.
-  return Object.freeze({...c,dealId:g.dealId,generation:g.generation,policyDigest:policy.digest,readOnly:true});
+  return Object.freeze({...c,dealId:g.dealId,generation:g.generation,policyDigest:policy.digest,policyExpiresAt:policy.expiresAt,readOnly:true});
  }
  async function authenticate(t){
   try{
