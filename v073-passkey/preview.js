@@ -48,6 +48,7 @@ function diagnostic(kind,role,stage){
 function createPreview({review,env,Pool,send,deps,clock=Date.now}){
  const r=review===null?null:JSON.parse(JSON.stringify(review));let live=null,initializing=null,retryAt=0;
  const enrollmentOnly=r?.scope===enrollment.SCOPE;
+ const routeHold=(label,status=503)=>{if(enrollmentOnly)try{console.info('V073_ENROLLMENT_ROUTE_HOLD '+label)}catch{}return denied(status)};
  async function init(){
   let stage='CONFIG_REVIEW';const at=s=>{stage=s};
   try{
@@ -77,12 +78,19 @@ function createPreview({review,env,Pool,send,deps,clock=Date.now}){
   }catch(e){diagnostic('INIT','NONE',stage);throw e}
  }
  let active=0;
- return async req=>{try{
-  reviewOK(r,clock());const u=new URL(req.url);
-  if(u.origin!==r.origin||!validPath(u.pathname)||req.headers.get('host')!==u.host||req.headers.get('x-forwarded-host')!==u.host||req.headers.get('x-forwarded-proto')!=='https'||!isIP(req.headers.get('x-vercel-forwarded-for')||'')||req.headers.has('authorization'))return denied(403);
-  if(enrollmentOnly&&!enrollment.permits(req))return denied(403);
-  if(!live){if(clock()<retryAt)return denied(503);if(!initializing)initializing=init().then(x=>{logInit('PASS');live=x;return x},()=>{logInit('HOLD');retryAt=clock()+5000;return null}).finally(()=>{initializing=null});if(!await initializing)return denied(503)}
-  reviewOK(r,clock());if(active>=2)return denied(503);active++;try{return await live.dispatch(req)}finally{active--}
- }catch{return denied(503)}};
+ return async req=>{let stage='REVIEW';try{
+  reviewOK(r,clock());stage='INGRESS';const u=new URL(req.url);
+  if(u.origin!==r.origin)return routeHold('INGRESS_ORIGIN',403);
+  if(!validPath(u.pathname))return routeHold('INGRESS_PATH',403);
+  if(req.headers.get('host')!==u.host)return routeHold('INGRESS_HOST',403);
+  if(req.headers.get('x-forwarded-host')!==u.host)return routeHold('INGRESS_FORWARDED_HOST',403);
+  if(req.headers.get('x-forwarded-proto')!=='https')return routeHold('INGRESS_PROTO',403);
+  if(!isIP(req.headers.get('x-vercel-forwarded-for')||''))return routeHold('INGRESS_CLIENT_IP',403);
+  if(req.headers.has('authorization'))return routeHold('INGRESS_AUTHORIZATION',403);
+  stage='ALLOWLIST';if(enrollmentOnly&&!enrollment.permits(req))return routeHold('ALLOWLIST',403);
+  stage='INITIALIZE';
+  if(!live){if(clock()<retryAt)return denied(503);if(!initializing)initializing=init().then(x=>{logInit('PASS');live=x;return x},()=>{logInit('HOLD');retryAt=clock()+5000;return null}).finally(()=>{initializing=null});if(!await initializing)return routeHold('INITIALIZE')}
+  stage='RECHECK';reviewOK(r,clock());if(active>=2)return routeHold('CONCURRENCY');active++;try{stage='DISPATCH';const out=await live.dispatch(req);if(enrollmentOnly)try{console.info(out.status===200?'V073_ENROLLMENT_DISPATCH_PASS':out.status===403?'V073_ENROLLMENT_DISPATCH_DENIED':'V073_ENROLLMENT_DISPATCH_HOLD')}catch{}return out}finally{active--}
+ }catch{return routeHold(stage)}};
 }
 module.exports={createPreview,reviewOK,parse,BRANCH,NAMES,validPath};
