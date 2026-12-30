@@ -53,3 +53,34 @@ test('summary endpoint has no anonymous read or rate-limit bypass',async()=>{con
 test('oversized request does not reach authorization/storage',async()=>{const e=createWidgetEndpoint({...endpointConfig,authenticate:async()=>a.fail('must not authenticate')});const r=new Request('https://fiction.example/widget/summary',{method:'POST',headers:{origin:'https://fiction.example','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1'},body:JSON.stringify({context:'a'.repeat(13000),signature:'synthetic'})});a.equal((await e(r,'a'.repeat(64))).status,413)});
 test('confirmed source-cell corrections retain original values and do not mutate source',()=>{const r=[...sample];r[46]='3/17/2025';const correction={row:4,column:47,expected:'3/17/2025',replacement:'1/2/2027',reason:'operator confirmed'};const v=rehearse({...base,rows:[r],corrections:[correction]});a.equal(v.records[0].values[45],'2027-01-02');a.equal(r[46],'3/17/2025');a.equal(v.records[0].sourceOnly.confirmedCorrections[0].expected,'3/17/2025');a.ok(!v.issues.some(x=>x.code==='APPRAISAL_DATE_REVIEW'))});
 test('stale, duplicate, untyped or identity-altering corrections fail closed',()=>{const c={row:4,column:47,expected:'1/3/2027',replacement:'1/2/2027',reason:'operator confirmed'};a.throws(()=>rehearse({...base,corrections:[{...c,expected:'different'}]}));a.throws(()=>rehearse({...base,corrections:[c,c]}));a.throws(()=>rehearse({...base,corrections:[{...c,column:1}]}));a.throws(()=>rehearse({...base,corrections:[{...c,replacement:'Yes'}]}))});
+const {createProjector}=require('../v074/widget-project');
+const engine=require('../../engine'), workflow=require('../../v068/workflow');
+const productionFields=require('../../demo-data.json').fields;
+const project=createProjector({timeZone:'America/Los_Angeles',clock:()=>Date.parse('2027-01-09T02:00:00Z')});
+function projectedRecord(){
+ const values=rehearse(base).records[0].values;
+ return {id:44,archived:false,values};
+}
+test('widget projects exact existing dashboard field schema, progress and deadlines in configured calendar zone',()=>{
+ a.deepEqual(fields,productionFields);
+ const r=projectedRecord(),out=project(r);
+ a.equal(out.progress,engine.progress(productionFields,r.values).percent);
+ a.deepEqual(out.deadlines,workflow.deadlines(productionFields,r,workflow.dateDay('2027-01-08'),engine.applicable).map(({label,date,state})=>({label,date,state})));
+ a.ok(out.deadlines.some(x=>x.label==='Closing'&&x.state==='today'));
+ a.equal(out.sections.reduce((n,g)=>n+g.done,0),engine.progress(fields,r.values).done);
+ a.equal(out.sections.reduce((n,g)=>n+g.total,0),engine.progress(fields,r.values).total);
+ a.ok(!('values' in out));a.ok(!('client' in out));a.ok(!('personId' in out));
+});
+test('closed and archived transactions suppress open deadlines exactly as existing dashboard',()=>{
+ const r=projectedRecord();a.deepEqual(project({...r,archived:true}).deadlines,[]);
+ const v=[...r.values];v[2]='Closed';a.deepEqual(project({...r,values:v}).deadlines,[]);
+});
+test('no applicable checklist tasks remain unknown rather than misleading zero percent',()=>{
+ const r=projectedRecord();const values=r.values.map((v,i)=>fields[i].kind==='task'?'Not applicable':v);
+ const out=project({...r,values});a.equal(out.progress,null);a.deepEqual(out.sections,[]);
+ const m=mock();render(m.doc,m.container,[out]);a.ok(m.container.children[0].children.some(x=>x.textContent==='No applicable checklist tasks'));a.ok(!m.container.children[0].children.some(x=>x.textContent==='0% complete'));
+});
+test('projector rejects incomplete/malformed stored fields and absent archive state',()=>{
+ const r=projectedRecord();a.throws(()=>project({...r,archived:undefined}));a.throws(()=>project({...r,values:r.values.slice(1)}));
+ const v=[...r.values];v[5]='invalid';a.throws(()=>project({...r,values:v}));a.throws(()=>createProjector({timeZone:'Not/AZone'}));
+});
