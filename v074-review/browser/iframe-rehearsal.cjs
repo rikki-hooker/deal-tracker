@@ -94,7 +94,7 @@ const server=http.createServer((req,res)=>{
   await realFrame.locator('#result').getByText('123 Fiction Avenue').waitFor({timeout:15000});
   assert.equal(accepted,1);assert.deepEqual(posts,['/logout','/passkey/start','/passkey/complete','/widget/summary']);
   assert.match(await realFrame.locator('#result').innerText(),/50% complete/);
-  assert.equal(await realFrame.locator('#result').evaluate(e=>e.outerHTML.includes(contextRaw)),false);
+  assert.equal(await realFrame.locator('#result').evaluate((e,raw)=>e.outerHTML.includes(raw),contextRaw),false);
   await realFrame.locator('#status').getByText('Summary expired. Sign in again.').waitFor({timeout:6000});
   assert.equal(await realFrame.locator('#result').innerText(),'');assert.deepEqual(errors,[]);
   console.log('FICTIONAL_TOP_LEVEL_VIRTUAL_PASSKEY_WIDGET_REHEARSAL_PASS');
