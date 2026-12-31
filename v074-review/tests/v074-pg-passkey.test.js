@@ -197,3 +197,51 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM public.transaction_audit')).rows[0].n,0);
  a.equal((await z.admin.query('SELECT revision::int AS n FROM public.transaction_records')).rows[0].n,0);
 });
+const {createPgEnrollmentReview,createEnrollmentReview}=require('../v074/multi-contact-enrollment-review');
+test('real isolated WebAuthn registration and possession require distinct approval, activate one owner credential, and recover by irreversible revocation',async t=>{
+ const z=await fixture(t),{svc,authorization}=z.f;
+ const [operator,approver]=await Promise.all([connect('review074_operator_login'),connect('review074_approver_login')]);t.after(()=>Promise.all([operator.end(),approver.end()]));
+ const policy=createPolicy(z.input),tuple=[11,22,33,44,1,policy.digest],cap=b64(randomBytes(32)),args=[...tuple,hash(cap),z.handle];
+ const oneVal=async(c,sql,params)=>(await c.query(sql,params)).rows[0].v;
+ const start=(c=operator)=>oneVal(c,'SELECT review074.enrollment_approve_start($1,$2,$3,$4,$5,$6,$7,$8) AS v',args);
+ const activate=(f,c=operator)=>oneVal(c,'SELECT review074.enrollment_activate($1,$2,$3,$4,$5,$6,$7) AS v',[...tuple,f]);
+ const review=(f,c=approver)=>oneVal(c,'SELECT review074.enrollment_review($1,$2,$3,$4,$5,$6,$7) AS v',[...tuple,f]);
+ const revoke=(c=operator)=>oneVal(c,'SELECT review074.enrollment_revoke($1,$2,$3) AS v',[11,22,policy.digest]);
+ const gate=(await z.admin.query('SELECT enabled,draining,generation FROM public.tracker_release_gate')).rows[0];a.equal(gate.enabled,false);
+ if(gate.draining)a.equal(await oneVal(operator,'SELECT tracker_finish_drain($1) AS v',[gate.generation]),true);
+ a.equal(await start(),false); // existing owner credential cannot be overwritten
+ await z.admin.query('DELETE FROM review074.credential');
+ await a.rejects(()=>start(z.auth1),e=>e.code==='42501');
+ await a.rejects(()=>z.auth1.query('SELECT * FROM review074.enrollment'),e=>e.code==='42501');
+ await a.rejects(()=>operator.query('SELECT * FROM review074.enrollment'),e=>e.code==='42501');
+ a.equal(await start(),true);a.equal(await start(),false);
+ const repo=createPgEnrollmentReview({pool:z.auth1,targetClass:'isolated-fictional-rehearsal'});
+ const enrollment=createEnrollmentReview({origin,authorization,repo,lib,targetClass:'isolated-fictional-rehearsal'});
+ await a.rejects(()=>enrollment.begin({...two,cap}));await a.rejects(()=>enrollment.begin({...one,cap:b64(randomBytes(32))}));
+ const opts=await enrollment.begin({...one,cap});a.equal(opts.rp.id,rpID);a.equal(opts.authenticatorSelection.userVerification,'required');
+ await a.rejects(()=>enrollment.begin({...one,cap}));
+ await a.rejects(()=>svc.begin(one)); // no active credential yet
+ const response=z.registration(opts);
+ await a.rejects(()=>enrollment.register({...two,cap,response}));
+ const possession=await enrollment.register({...one,cap,response});a.equal(possession.userVerification,'required');
+ await a.rejects(()=>enrollment.register({...one,cap,response}));
+ await a.rejects(()=>enrollment.possess({...one,cap,response:z.response(possession,{corrupt:true})}));
+ const receipt=await enrollment.possess({...one,cap,response:z.response(possession)});a.equal(receipt.pending,true);a.match(receipt.fingerprint,/^[a-f0-9]{64}$/);
+ await a.rejects(()=>enrollment.possess({...one,cap,response:z.response(possession)}));
+ a.equal(await activate(receipt.fingerprint),false);a.equal(await review('f'.repeat(64)),false);
+ await a.rejects(()=>review(receipt.fingerprint,operator),e=>e.code==='42501');
+ await a.rejects(()=>activate(receipt.fingerprint,approver),e=>e.code==='42501');
+ a.equal(await review(receipt.fingerprint),true);a.equal(await review(receipt.fingerprint),false);
+ a.equal(await activate(receipt.fingerprint),true);a.equal(await activate(receipt.fingerprint),false);
+ const x=await svc.begin(one),s=await svc.complete(x.binding,one,z.response(x.options,{counter:2}));
+ const y=await svc.begin(two),q=await svc.complete(y.binding,two,z.response(y.options,{counter:3}));
+ a.deepEqual(await authorization.permittedDeals(await authorization.authenticate(s)),[44]);
+ a.deepEqual(await authorization.permittedDeals(await authorization.authenticate(q)),[45]);
+ await svc.begin(one); // a pending challenge must also disappear
+ await a.rejects(()=>revoke(approver),e=>e.code==='42501');
+ a.equal(await revoke(),true);a.equal(await revoke(),false);
+ a.equal(await authorization.authenticate(s),null);a.equal(await authorization.authenticate(q),null);
+ for(const table of ['credential','session','proof','challenge','enrollment'])a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.'+table)).rows[0].n,0);
+ a.equal(await start(),false);await a.rejects(()=>svc.begin(one));
+ a.deepEqual((await z.admin.query('SELECT enabled,draining FROM public.tracker_release_gate')).rows[0],{enabled:false,draining:false});
+});
