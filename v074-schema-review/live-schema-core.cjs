@@ -28,9 +28,13 @@ const detailed={
  policies:`SELECT schemaname AS schema,tablename AS relation,policyname AS name,permissive,roles::text[] AS roles,cmd,qual,with_check FROM pg_policies WHERE schemaname IN ('public','review074') ORDER BY schemaname,tablename,policyname`,
  triggers:`SELECT n.nspname AS schema,c.relname AS relation,t.tgname AS name,t.tgenabled,pg_get_triggerdef(t.oid) AS definition FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE ${appSchemas} AND NOT t.tgisinternal ORDER BY n.nspname,c.relname,t.tgname`,
  effective:`SELECT rolname AS role,pg_has_role(rolname,'neon_superuser','MEMBER') AS elevated,pg_has_role(rolname,'pg_read_all_data','MEMBER') AS all_read,pg_has_role(rolname,'pg_write_all_data','MEMBER') AS all_write,has_database_privilege(rolname,current_database(),'TEMP') AS temp,has_schema_privilege(rolname,'public','CREATE') AS public_create,has_any_column_privilege(rolname,'public.transaction_records','INSERT') OR has_any_column_privilege(rolname,'public.transaction_records','UPDATE') OR has_table_privilege(rolname,'public.transaction_records','DELETE,TRUNCATE') AS deal_write FROM pg_roles WHERE rolname=ANY($1::name[]) ORDER BY rolname`};
+async function captureDetails(c){
+ const detail={};for(const [k,sql] of Object.entries(detailed))detail[k]=(await c.query(sql,k==='effective'?[roleNames]:[])).rows;
+ return detail;
+}
 async function captureExpanded(c,before,p){
  await c.query(p.post);const after=await readCatalog(c);checkDelta(before,after);
- const detail={};for(const [k,sql] of Object.entries(detailed))detail[k]=(await c.query(sql,k==='effective'?[roleNames]:[])).rows;
+ const detail=await captureDetails(c);
  a.equal(detail.effective.length,roleNames.length);for(const r of detail.effective){for(const k of ['elevated','all_read','all_write','temp','public_create','deal_write'])a.equal(r[k],false)}
  const gate=(await c.query('SELECT id,enabled,draining,generation::text AS generation FROM public.tracker_release_gate')).rows;a.deepEqual(gate,[{id:1,enabled:false,draining:true,generation:'1'}]);
  // Provider baseline metadata is verified exactly on the same target, not
@@ -87,4 +91,4 @@ async function rehearseArchive(archive,key,p,{forceRollback=false}={}){
   client=await localClient(socket);a.notEqual(client.pid,pid);await begin(client.c,true);const next=await captureExpanded(client.c,before,p);same(next,first.initial);await client.c.query('ROLLBACK');return next;
  }finally{opened.dump.fill(0);opened.roles.fill(0);if(client)await client.c.end().catch(()=>{});if(lab)stopLocal(lab)}
 }
-module.exports={same,roleNames,readCatalog,checkDelta,captureExpanded,begin,checkAlone,checkPristine,apply,run,env,labDir,socketEnv,sql,createLocal,localClient,stopLocal,rehearseArchive};
+module.exports={same,roleNames,readCatalog,checkDelta,captureExpanded,begin,checkAlone,checkPristine,apply,run,env,labDir,socketEnv,sql,createLocal,localClient,stopLocal,rehearseArchive,captureDetails,restoreDump};
