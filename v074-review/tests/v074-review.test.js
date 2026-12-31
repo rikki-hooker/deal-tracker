@@ -138,3 +138,7 @@ test('valid multi-contact authorization connects to held widget only for one exa
  const out=await readWidget({...widget,session:multiToken,authenticate:m.authenticate,permittedDeals:m.permittedDeals,clock:()=>3000});
  a.deepEqual(out.records.map(x=>x.id),[44]);a.equal(out.expiresAt,63000);
 });
+test('widget fails closed when storage ACL is revoked before response or recheck is absent',async()=>{
+ await a.rejects(()=>readWidget({...widget,confirmRecordAccess:async()=>false}));
+ await a.rejects(()=>readWidget({...widget,confirmRecordAccess:undefined}));
+});
