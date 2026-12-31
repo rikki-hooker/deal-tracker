@@ -221,7 +221,9 @@ test('real isolated WebAuthn registration and possession require distinct approv
  await a.rejects(()=>enrollment.begin({...two,cap}));await a.rejects(()=>enrollment.begin({...one,cap:b64(randomBytes(32))}));
  const gatePool=new Pool({host:socket,user:'review074_gate_login',database:'postgres',max:2,connectionTimeoutMillis:5000,query_timeout:10000});t.after(()=>gatePool.end());
  const limiter=distributed(z.auth1),bucket=Date.now();
- const http=createEnrollmentHttpReview({input:z.input,origin,rateKey:Buffer.alloc(32,31),pool:gatePool,service:enrollment,limit:(k,n)=>limiter.limit(k,bucket,n)});
+ const http=createEnrollmentHttpReview({input:z.input,origin,frameOrigin:'https://fub.example',pagesEnabled:true,verifyContext:async x=>x.context===one.context&&x.signature===one.signature?{context:'person',account:{id:11},user:{id:22},person:{id:33}}:null,rateKey:Buffer.alloc(32,31),pool:gatePool,service:enrollment,limit:(k,n)=>limiter.limit(k,bucket,n)});
+ const page=await http(new Request(origin+'/embedded?'+new URLSearchParams(one),{headers:{host:rpID,'x-forwarded-host':rpID,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.12','sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}}));
+ a.equal(page.status,200);a.match(await page.text(),/Enrollment only. Transaction details remain unavailable/);a.equal(page.headers.get('set-cookie'),null);
  const request=(path,body,extra={})=>http(new Request(origin+path,{method:'POST',headers:{host:rpID,'x-forwarded-host':rpID,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.12',origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',...extra},body:JSON.stringify(body)}));
  const begin={...one,cap};
  for(const path of ['/widget/summary','/passkey/start','/enrollment/activate','/enrollment/start?cap=bad'])a.equal((await request(path,begin)).status,403);

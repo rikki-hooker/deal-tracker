@@ -29,3 +29,5 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium
       - name: Simulated FUB sandbox widget and popup lifetime
         run: node v074-review/browser/iframe-rehearsal.cjs
+      - name: Simulated top-level resident passkey enrollment and proof
+        run: node v074-review/browser/enrollment-rehearsal.cjs

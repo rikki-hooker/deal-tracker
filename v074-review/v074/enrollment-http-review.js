@@ -5,6 +5,7 @@ const {candidate}=require('../../v049/vercel-adapter');
 const {KEY,NAMESPACE,SLOTS}=require('../../v072/admission');
 const {isIP}=require('node:net');
 const {createPolicy}=require('./multi-contact-review');
+const {createEnrollmentPagesReview,PAGE_PATHS}=require('./enrollment-pages-review');
 const PATHS=Object.freeze(['/enrollment/start','/enrollment/register','/enrollment/possess']);
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
 const fail=s=>Response.json({error:'Unavailable'},{status:s,headers});
@@ -28,13 +29,16 @@ async function closedEnrollmentGuard(pool,work){
   c.release(discard);
  }
 }
-function createEnrollmentHttpReview({input,origin,rateKey,pool,service,limit,clock=Date.now}){
+function createEnrollmentHttpReview({input,origin,rateKey,pool,service,limit,pagesEnabled=false,frameOrigin,verifyContext,clock=Date.now}){
  const policy=createPolicy(input),o=new URL(origin);
  check(o.origin===origin&&o.protocol==='https:'&&o.hostname.endsWith('.example')&&Buffer.isBuffer(rateKey)&&rateKey.length===32&&typeof pool?.connect==='function'&&['begin','register','possess'].every(k=>typeof service?.[k]==='function')&&typeof limit==='function');
+ check(typeof pagesEnabled==='boolean');
+ const pages=pagesEnabled?createEnrollmentPagesReview({input,origin,frameOrigin,verifyContext,limit,clock}):null;
  const within=()=>{const n=clock();return Number.isSafeInteger(n)&&n>=policy.issuedAt&&n<policy.expiresAt};
  const browser=async(req,k)=>{
   try{
    if(!within())return fail(503);
+   if(req.method==='GET')return pages?pages(req,k):fail(403);
    if(!await limit('v074-enrollment:'+k,12)||!await limit('v074-enrollment:scope',24))return fail(429);
    // candidate has already bounded and timed the original stream.
    let b;try{b=await req.json()}catch{return fail(400)}
@@ -57,7 +61,9 @@ function createEnrollmentHttpReview({input,origin,rateKey,pool,service,limit,clo
   try{
    if(!within())return fail(503);
    const u=new URL(req.url),h=req.headers;
-   if(req.method!=='POST'||u.origin!==origin||!PATHS.includes(u.pathname)||u.search||h.get('host')!==u.host||h.get('x-forwarded-host')!==u.host||h.get('x-forwarded-proto')!=='https'||!isIP(h.get('x-vercel-forwarded-for')||'')||h.has('authorization')||h.has('cookie')||h.get('origin')!==origin||h.get('sec-fetch-site')!=='same-origin'||h.get('content-type')!=='application/json'||h.get('x-tracker-request')!=='1')return fail(403);
+   const get=req.method==='GET'&&pagesEnabled&&PAGE_PATHS.includes(u.pathname),post=req.method==='POST'&&PATHS.includes(u.pathname);
+   if((!get&&!post)||u.origin!==origin||(u.pathname!=='/embedded'&&u.search)||h.get('host')!==u.host||h.get('x-forwarded-host')!==u.host||h.get('x-forwarded-proto')!=='https'||!isIP(h.get('x-vercel-forwarded-for')||'')||h.has('authorization'))return fail(403);
+   if(post&&(h.has('cookie')||h.get('origin')!==origin||h.get('sec-fetch-site')!=='same-origin'||h.get('content-type')!=='application/json'||h.get('x-tracker-request')!=='1'))return fail(403);
    if(active>=2)return fail(503);active++;
    try{const r=await dispatch(req);return within()&&r.status===200?r:fail(within()?r.status:503)}finally{active--}
   }catch{return fail(503)}

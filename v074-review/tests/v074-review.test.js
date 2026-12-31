@@ -341,3 +341,26 @@ test('held enrollment admits only exact POST paths with closed and drained gate,
  a.throws(()=>createEnrollmentHttpReview({...config,origin:'https://real.invalid'}));
  a.equal(calls,2);
 });
+const {markup:enrollmentMarkup,csp:enrollmentCsp,bundle:enrollmentBundle}=require('../v074/enrollment-pages-review');
+const enrollmentClient=require('../v074/enrollment-client-review');
+test('enrollment-only pages mount behind closed drained gate and signed FUB contact, with no session or record UI',async()=>{
+ const g=gateFixture({enabled:false,draining:false}),p=providerFixture();
+ const cfg={input:multiFixture,origin:reviewOrigin,frameOrigin:'https://fub.example',rateKey:Buffer.alloc(32,3),pool:g.pool,clock:()=>3000,limit:async()=>true,service:{begin:async()=>a.fail('no enrollment on GET'),register:async()=>a.fail('no enrollment on GET'),possess:async()=>a.fail('no enrollment on GET')},verifyContext:p.verifyContext,pagesEnabled:true};
+ const run=createEnrollmentHttpReview(cfg),frame={'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'};
+ const page=await run(pageRequest(embeddedPath,frame));a.equal(page.status,200);a.equal(await page.text(),enrollmentMarkup('embedded'));a.match(page.headers.get('content-security-policy'),/frame-ancestors https:\/\/fub\.example/);
+ const popup=await run(pageRequest('/enrollment/popup'));a.equal(popup.status,200);a.equal(await popup.text(),enrollmentMarkup('popup'));a.match(popup.headers.get('content-security-policy'),/frame-ancestors 'none'/);a.equal(popup.headers.get('set-cookie'),null);
+ const js=await run(pageRequest('/enrollment/client.js',{'sec-fetch-dest':'script'}));a.equal(js.status,200);a.equal(await js.text(),enrollmentBundle());
+ for(const req of [pageRequest('/embedded',frame),pageRequest(embeddedPath+'&cap='+'a'.repeat(43),frame),pageRequest('/embedded?'+new URLSearchParams(signedLaunch({...signed,example:true})),frame),pageRequest('/enrollment/popup',frame),pageRequest('/enrollment/popup?cap=fake'),pageRequest('/workspace'),pageRequest('/widget/client.js'),pageRequest('/enrollment/activate'),pageRequest('/enrollment/client.js',{'sec-fetch-dest':'script',range:'bytes=0-1'})])a.equal((await run(req)).status,403);
+ for(const state of [{enabled:true},{enabled:false,draining:true},{enabled:false,slots:false}]){
+  const held=createEnrollmentHttpReview({...cfg,pool:gateFixture(state).pool});a.equal((await held(pageRequest(embeddedPath,frame))).status,503);
+ }
+ a.equal((await createEnrollmentHttpReview({...cfg,pagesEnabled:false})(pageRequest(embeddedPath,frame))).status,403);
+ a.ok(!enrollmentMarkup('embedded').includes('id="result"'));a.match(enrollmentMarkup('popup'),/type="password"/);a.ok(!enrollmentCsp('popup','https://fub.example').includes('unsafe-inline'));
+});
+test('enrollment client pins RP, resident key, UV, algorithm and new credential possession; refuses capability in signed launch',()=>{
+ const t=Buffer.alloc(32,7).toString('base64url'),id=Buffer.alloc(32,8).toString('base64url');
+ const o={rp:{id:'fixture.example',name:'Fictional'},user:{id:t,name:'fixture',displayName:'fixture'},challenge:t,attestation:'none',authenticatorSelection:{residentKey:'required',userVerification:'required'},pubKeyCredParams:[{alg:-7,type:'public-key'}],timeout:60000,excludeCredentials:[]};
+ a.equal(enrollmentClient.registration(o,'fixture.example').challenge.length,32);a.throws(()=>enrollmentClient.registration(o,'wrong.example'));a.throws(()=>enrollmentClient.registration({...o,authenticatorSelection:{residentKey:'preferred',userVerification:'required'}},'fixture.example'));a.throws(()=>enrollmentClient.registration({...o,pubKeyCredParams:[{alg:-257,type:'public-key'}]},'fixture.example'));
+ const get={challenge:t,rpId:'fixture.example',userVerification:'required',timeout:60000,allowCredentials:[{id,type:'public-key'}]};a.equal(enrollmentClient.possession(get,'fixture.example',id).allowCredentials[0].id.length,32);a.throws(()=>enrollmentClient.possession(get,'fixture.example',t));a.throws(()=>enrollmentClient.possession({...get,userVerification:'preferred'},'fixture.example',id));
+ const launch=new URLSearchParams(signedLaunch()).toString();a.deepEqual(enrollmentClient.parse(launch),signedLaunch());a.throws(()=>enrollmentClient.parse(launch+'&cap='+t));
+});
