@@ -59,4 +59,9 @@ psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres <<'SQL'
 GRANT SELECT ON public.tracker_release_gate TO review074_gate_login;
 GRANT tracker_release_approver TO review074_approver_login;
 SQL
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -f /repo/v074-review/database/pg18-enrollment-schema.sql
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres <<'SQL'
+GRANT review074_enrollment_operator TO review074_operator_login;
+GRANT review074_enrollment_approver TO review074_approver_login;
+SQL
 V074_LAB_SOCKET="$lab/socket" /node --test /repo/v074-review/tests/v074-pg-passkey.test.js
