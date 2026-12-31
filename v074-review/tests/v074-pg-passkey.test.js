@@ -143,17 +143,22 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  a.deepEqual(await readGate(),{enabled:false,draining:true});await a.rejects(()=>gate.query('UPDATE tracker_release_gate SET enabled=true WHERE id=1'),e=>e.code==='42501');
  const loader=createRecordLoader({pool:runtime,authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,targetClass:'isolated-fictional-rehearsal'});
  const rate=distributed(z.auth1),fixedBucket=Date.now(),rateKey=Buffer.alloc(32,17);
- const run=createGuardedWidgetReview({input:z.input,origin,frameOrigin:'https://fub.example',rateKey,pool:gate,endpointDependencies:{authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext:z.provider.verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:(k,max)=>rate.limit(k,fixedBucket,max),readSession:req=>readCookie(req,SESSION)},assertionDependencies:{service:svc,revoke:z.f.repo.revoke}});
+ const run=createGuardedWidgetReview({input:z.input,origin,frameOrigin:'https://fub.example',rateKey,pool:gate,endpointDependencies:{authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext:z.provider.verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:(k,max)=>rate.limit(k,fixedBucket,max),readSession:req=>readCookie(req,SESSION)},assertionDependencies:{service:svc,revoke:z.f.repo.revoke},pagesEnabled:true});
  const request=(path,body,cookie)=>run(new Request(origin+path,{method:'POST',headers:{origin,host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',...(cookie?{cookie}:{})},body:JSON.stringify(body)}));
  const call=token=>request('/widget/summary',launch,SESSION+'='+token);
+ const page=(path,dest='document',site='same-origin')=>run(new Request(origin+path,{headers:{host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':site,'sec-fetch-dest':dest}}));
+ const embed='/embedded?'+new URLSearchParams(launch);
  const before=providerCalls;
- a.equal((await request('/passkey/start',launch)).status,503);a.equal((await call(Buffer.alloc(32).toString('base64url'))).status,503);a.equal(providerCalls,before);
+ a.equal((await page(embed,'iframe','cross-site')).status,503);a.equal((await request('/passkey/start',launch)).status,503);a.equal((await call(Buffer.alloc(32).toString('base64url'))).status,503);a.equal(providerCalls,before);
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,0);
  // Use the existing two-party procedure; no owner override or gate update.
  const generation=(await z.admin.query('SELECT generation FROM tracker_release_gate')).rows[0].generation;
  a.equal((await operator.query('SELECT tracker_finish_drain($1) AS ok',[generation])).rows[0].ok,true);
  const ticket='fictional-reviewed-ticket';await a.rejects(()=>operator.query('SELECT tracker_approve_release($1)',[ticket]));
  await approver.query('SELECT tracker_approve_release($1)',[ticket]);await operator.query('SELECT tracker_enable_release($1)',[ticket]);a.deepEqual(await readGate(),{enabled:true,draining:false});
+ const frame=await page(embed,'iframe','cross-site');a.equal(frame.status,200);a.match(frame.headers.get('content-security-policy'),/frame-ancestors https:\/\/fub\.example/);a.ok(!(await frame.text()).includes(launch.context));
+ const popup=await page('/widget/popup');a.equal(popup.status,200);a.match(popup.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+ a.equal((await page('/widget/client.js','script')).status,200);a.equal(providerCalls,before);
  // Real signed assertion through the actual held HTTP handler, not direct issuance.
  const start=await request('/passkey/start',launch);a.equal(start.status,200);
  const startBody=await start.json();a.deepEqual(Object.keys(startBody),['options']);
@@ -166,7 +171,7 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session WHERE digest=$1',[hash(s)])).rows[0].n,1);
  a.equal((await request('/passkey/complete',proof,binding)).status,403);
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session')).rows[0].n,1);
- const out=await call(s);a.equal(out.status,200);a.deepEqual((await out.json()).records.map(x=>x.id),[44]);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,4);
+ const out=await call(s);a.equal(out.status,200);a.deepEqual((await out.json()).records.map(x=>x.id),[44]);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,6);
  // Both global slots held by a separate backend: fail before provider access.
  await blocker.query('SELECT pg_advisory_lock(490072,1),pg_advisory_lock(490072,2)');
  const after=providerCalls;try{a.equal((await call(s)).status,503);a.equal(providerCalls,after)}finally{await blocker.query('SELECT pg_advisory_unlock_all()')}
