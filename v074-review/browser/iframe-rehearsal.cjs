@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
 const crypto=require('node:crypto'),webauthn=require('@simplewebauthn/server');
+const {pageMarkup,pageCsp,clientBundle}=require('../v074/widget-pages-review');
 const root=path.join(__dirname,'..');
 const fixture={id:44,property:'123 Fiction Avenue',status:'Pending',side:'Buyer',price:510000,closing:'2027-01-08',progress:50,deadlines:[{label:'Closing',date:'2027-01-08',state:'later'}],sections:[{label:'Earnest money',done:2,total:2}]};
 const local=path=>fs.readFileSync(path,'utf8');
@@ -43,11 +44,9 @@ const server=http.createServer((req,res)=>{
  if(p==='/parent')body='<html><title>Fictional frame simulation</title><iframe id="widget" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads" src="http://localhost:'+port+'/embed"></iframe></html>';
  else if(p==='/embed')body='<html><button id="open">Open secure sign-in</button><p id="status"></p><main id="result"></main><script src="/summary.js"></script><script src="/client.js"></script><script src="/embed-init.js"></script></html>';
  else if(p==='/parent-auth')body='<html><title>Fictional authenticated frame</title><iframe id="widget" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads" src="http://localhost:'+port+'/embed-auth?'+new URLSearchParams(launch).toString()+'"></iframe></html>';
- else if(p==='/embed-auth')body='<html><button id="open" hidden>Open secure sign-in</button><p id="status"></p><main id="result"></main><script src="/summary.js"></script><script src="/client.js"></script><script src="/popup-client.js"></script><script src="/embed-auth-init.js"></script></html>';
- else if(p==='/widget/popup')body='<html><button id="verify" hidden>Verify passkey</button><p id="status"></p><script src="/summary.js"></script><script src="/client.js"></script><script src="/popup-client.js"></script><script src="/popup-auth-init.js"></script></html>';
- else if(p==='/popup-client.js'){script=true;body='(function(){const module=undefined;\n'+local(path.join(root,'v074/widget-popup-review.js'))+'\n})();'}
- else if(p==='/embed-auth-init.js'){script=true;body="TrackerWidgetPopup.createEmbed({win:window,doc:document,client:TrackerWidgetClient,summary:TrackerWidgetSummary,container:document.getElementById('result'),status:document.getElementById('status'),button:document.getElementById('open')});"}
- else if(p==='/popup-auth-init.js'){script=true;body="TrackerWidgetPopup.createPopup({win:window,client:TrackerWidgetClient,summary:TrackerWidgetSummary,button:document.getElementById('verify'),status:document.getElementById('status')});"}
+ else if(p==='/embed-auth')body=pageMarkup('embedded');
+ else if(p==='/widget/popup')body=pageMarkup('popup');
+ else if(p==='/widget/client.js'){script=true;body=clientBundle()}
  else if(p==='/summary.js'){script=true;body='const module={exports:{}};\n'+local(path.join(root,'v074/widget-summary.js'))+'\nwindow.TrackerWidgetSummary=module.exports;'}
  else if(p==='/client.js'){script=true;body='(function(){const module=undefined;\n'+local(path.join(root,'v074/widget-client.js'))+'\n})();'}
  else if(p==='/embed-init.js'){script=true;body="const ctl=TrackerWidgetClient.controller({win:window,doc:document,container:document.getElementById('result'),status:document.getElementById('status'),accept:TrackerWidgetSummary.acceptMessage,makeNonce:()=>{const b=new Uint8Array(32);crypto.getRandomValues(b);return btoa(String.fromCharCode(...b)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')},openPopup:n=>window.open('/popup#'+n,'tracker-fiction','popup,width=500,height=600')});document.getElementById('open').onclick=()=>ctl.start();";}
@@ -55,8 +54,8 @@ const server=http.createServer((req,res)=>{
  else if(p==='/popup-init.js'){script=true;body="document.getElementById('send').onclick=()=>{const result={expiresAt:Date.now()+3000,records:"+JSON.stringify([fixture])+"};document.body.dataset.relay=String(TrackerWidgetClient.relay(window,location.hash.slice(1),result));window.close()};"}
  else {res.writeHead(404);return res.end()}
  const headers={'Content-Type':script?'application/javascript':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
- if(p==='/embed'||p==='/embed-auth')headers['Content-Security-Policy']="default-src 'none'; script-src 'self'; frame-ancestors http://127.0.0.1:"+port+"; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
- if(p==='/widget/popup')headers['Content-Security-Policy']="default-src 'none'; script-src 'self'; frame-ancestors 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+ if(p==='/embed')headers['Content-Security-Policy']="default-src 'none'; script-src 'self'; frame-ancestors http://127.0.0.1:"+port+"; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'";
+ if(p==='/embed-auth'||p==='/widget/popup')headers['Content-Security-Policy']=pageCsp(p==='/embed-auth'?'embedded':'popup','http://127.0.0.1:'+port);
  res.writeHead(200,headers);res.end(body);
 });
 (async()=>{
