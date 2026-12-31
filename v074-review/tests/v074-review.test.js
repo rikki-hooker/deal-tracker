@@ -255,3 +255,37 @@ test('held guard requires explicit assertion dependency and closed gate denies b
  const r=await open(guardedRequest(signedLaunch(),{},'/passkey/start'));a.equal(r.status,200);a.equal(r.headers.getSetCookie().length,1);a.deepEqual(z.calls,['begin']);
  a.equal((await open(guardedRequest(signedLaunch(),{},'/passkey/enroll/start'))).status,403);
 });
+const {parse:parsePopup,optionsForBrowser,serialize:serializeAssertion,createPopup}=require('../v074/widget-popup-review');
+test('popup launch uses exact signed context and nonce, requires matching rpId and verified user',()=>{
+ const launch=signedLaunch(),nonce=Buffer.alloc(32,1).toString('base64url');
+ a.deepEqual(parsePopup(new URLSearchParams({...launch,nonce}).toString(),true),{launch,nonce});
+ for(const raw of ['context=x&signature=y','context=x&context=x&signature='+launch.signature,new URLSearchParams({...launch,nonce,extra:'x'}).toString()])a.throws(()=>parsePopup(raw,true));
+ const opts={challenge:nonce,rpId:'fixture.example',userVerification:'required',timeout:60000,allowCredentials:[{id:cookieBinding,type:'public-key'}]};
+ a.deepEqual(optionsForBrowser(opts,'fixture.example').challenge,new Uint8Array(Buffer.alloc(32,1)));
+ for(const changed of [{rpId:'wrong.example'},{userVerification:'preferred'},{allowCredentials:[]},{timeout:60001}])a.throws(()=>optionsForBrowser({...opts,...changed},'fixture.example'));
+ const rawId=new Uint8Array(Buffer.alloc(32,5));
+ a.deepEqual(serializeAssertion({type:'public-key',id:cookieBinding,rawId,response:{clientDataJSON:rawId,authenticatorData:rawId,signature:rawId,userHandle:null}}).response.userHandle,null);
+ a.throws(()=>serializeAssertion({type:'public-key',id:'wrong',rawId,response:{}}));
+});
+function popupFixture({bad=false,framed=false}={}){
+ const launch=signedLaunch(),nonce=Buffer.alloc(32,9).toString('base64url'),calls=[],messages=[];
+ let closed=false,cleared=false;
+ const rawId=new Uint8Array(Buffer.alloc(32,5)),credential={type:'public-key',id:cookieBinding,rawId,response:{clientDataJSON:rawId,authenticatorData:rawId,signature:rawId,userHandle:null}};
+ const win={isSecureContext:true,location:{origin:reviewOrigin,protocol:'https:',hostname:'fixture.example',hash:'#'+new URLSearchParams({...launch,nonce}),pathname:'/widget/popup'},history:{replaceState(){cleared=true}},opener:{},navigator:{credentials:{get:async o=>{a.equal(o.publicKey.userVerification,'required');return credential}}},close(){closed=true}};win.top=framed?{}:win;
+ const button={addEventListener(){},hidden:true,disabled:false},status={textContent:''};
+ const send=async(u,o)=>{a.equal(o.credentials,'same-origin');a.equal(o.redirect,'error');a.equal(o.cache,'no-store');const p=new URL(u).pathname,b=JSON.parse(o.body);calls.push(p);
+  if(p==='/logout')return Response.json({ok:true});
+  if(p==='/passkey/start'){a.deepEqual(b,launch);return Response.json({options:{challenge:cookieBinding,rpId:'fixture.example',userVerification:'required',timeout:60000,allowCredentials:[{id:cookieBinding,type:'public-key'}]}})}
+  if(p==='/passkey/complete'){a.equal(b.context,launch.context);a.equal(b.signature,launch.signature);a.equal(b.response.id,cookieBinding);return Response.json({authenticated:!bad})}
+  if(p==='/widget/summary'){a.deepEqual(b,launch);return Response.json({expiresAt:5000,records:[summary]})}a.fail('unexpected route');
+ };
+ const api=createPopup({win,client:{relay:(w,n,result)=>{messages.push({n,result});return true}},summary:{sanitize},button,status,send,clock:()=>3000});
+ return {api,calls,messages,button,status,get closed(){return closed},get cleared(){return cleared}};
+}
+test('top-level popup fresh assertion obtains summary and relays only sanitized projection once',async()=>{
+ const p=popupFixture();a.equal(p.cleared,true);a.equal(await p.api.run(),true);a.deepEqual(p.calls,['/logout','/passkey/start','/passkey/complete','/widget/summary']);a.equal(p.closed,true);a.equal(p.messages.length,1);a.ok(!('private' in p.messages[0].result.records[0]));a.equal(await p.api.run(),false);a.equal(p.messages.length,1);
+});
+test('failed assertion does not request or relay deal details and nested popup is blocked',async()=>{
+ const p=popupFixture({bad:true});a.equal(await p.api.run(),false);a.deepEqual(p.calls,['/logout','/passkey/start','/passkey/complete','/logout']);a.equal(p.messages.length,0);a.equal(p.closed,false);
+ const f=popupFixture({framed:true});a.equal(f.api,null);a.equal(f.calls.length,0);
+});
