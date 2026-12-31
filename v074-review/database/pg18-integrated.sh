@@ -32,6 +32,10 @@ SQL
 8b4263196d8a3fe4a44441d9d1211da1f3860df0e39cec13608e14d4b042b104  v04/schema.sql
 cbc443e25177f13da2de06526ebde61b218a9aab648dce99d023b71523422a49  v042/policies.sql
 d4bd1278a8bcc6820cfb770e5a3acc46eeaac7c00956ce86ace28458d42b4a26  v043/security.sql
+e0af02326d83fe940723e0770d273f56f50b8a29db1cf4ebce26cad182b54d28  v045/distributed.sql
+8c2d68ffcda649e5eb7b08d03ff118e33a906ba590cd0fe9bcf70c341faad454  v049/gate.sql
+5fa1391fd89d9d0f89d12b56b9e3a8fcc7afefb26f10ae4455bd10d754215ec1  v049/operator.sql
+560f16ac38bbfbe774f4c51cdfdbf8cf893879314ebfb347ef61eea714b38390  v050/gate.sql
 HASHES
 )
 psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -c 'CREATE ROLE tracker_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS'
@@ -39,4 +43,20 @@ for migration in v04/schema.sql v042/policies.sql v043/security.sql; do
  psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -f "/repo/$migration"
 done
 psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -c 'GRANT tracker_runtime TO review074_runtime_login'
+# Exact existing distributed rate limiter and two-party gate protocol, lab only.
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres <<'SQL'
+CREATE ROLE tracker_release_operator NOLOGIN NOSUPERUSER NOBYPASSRLS;
+CREATE ROLE review074_gate_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE review074_operator_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+CREATE ROLE review074_approver_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT tracker_auth TO review074_auth_login;
+GRANT tracker_release_operator TO review074_operator_login;
+SQL
+for migration in v045/distributed.sql v049/gate.sql v049/operator.sql v050/gate.sql; do
+ psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -f "/repo/$migration"
+done
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres <<'SQL'
+GRANT SELECT ON public.tracker_release_gate TO review074_gate_login;
+GRANT tracker_release_approver TO review074_approver_login;
+SQL
 V074_LAB_SOCKET="$lab/socket" /node --test /repo/v074-review/tests/v074-pg-passkey.test.js
