@@ -1,0 +1,26 @@
+name: V0.7.4 held empty schema migration review
+on:
+  push:
+    branches: [v0.7.4-live-schema-held-review]
+permissions:
+  contents: read
+jobs:
+  empty-schema:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify held safeguards and generate rollback-only schema
+        run: |
+          node -e "const a=require('node:assert/strict');for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false)"
+          node v074-schema-review/test.cjs .
+          node v074-schema-review/build.cjs . > "$RUNNER_TEMP/v074-candidate.sql"
+      - name: Rehearse transactional schema with non-superuser migration role
+        run: |
+          docker pull postgres:18.7
+          docker run --rm --network none --user postgres --entrypoint bash \
+            -v "$RUNNER_TEMP/v074-candidate.sql:/candidate.sql:ro" \
+            -v "$PWD/v074-schema-review/run-rehearsal.sh:/rehearse.sh:ro" \
+            postgres:18.7 /rehearse.sh
