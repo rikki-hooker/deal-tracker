@@ -27,4 +27,16 @@ GRANT review074_auth TO review074_auth_login;
 CREATE ROLE review074_runtime_login LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS INHERIT;
 GRANT review074_runtime TO review074_runtime_login;
 SQL
+# Reuse exact initialized transaction DDL pinned in V0.7.1 rehearsal.
+(cd /repo && sha256sum -c <<'HASHES'
+8b4263196d8a3fe4a44441d9d1211da1f3860df0e39cec13608e14d4b042b104  v04/schema.sql
+cbc443e25177f13da2de06526ebde61b218a9aab648dce99d023b71523422a49  v042/policies.sql
+d4bd1278a8bcc6820cfb770e5a3acc46eeaac7c00956ce86ace28458d42b4a26  v043/security.sql
+HASHES
+)
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -c 'CREATE ROLE tracker_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS'
+for migration in v04/schema.sql v042/policies.sql v043/security.sql; do
+ psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -f "/repo/$migration"
+done
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d postgres -c 'GRANT tracker_runtime TO review074_runtime_login'
 V074_LAB_SOCKET="$lab/socket" /node --test /repo/v074-review/tests/v074-pg-passkey.test.js
