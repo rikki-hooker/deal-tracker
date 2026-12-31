@@ -70,3 +70,46 @@ test('wrong signed contact, invalid cryptographic assertion and revocation befor
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session')).rows[0].n,0);
  a.equal(Number((await z.admin.query('SELECT sign_count FROM review074.credential')).rows[0].sign_count),0);
 });
+const {Pool}=require('pg'),{fields,records}=require('../../demo-data.json'),{valid}=require('../../v04/store');
+const {reviewStorage}=require('../v074/storage-review');
+const {createRecordLoader}=require('../v074/record-loader-review');
+const {createProjector}=require('../v074/widget-project');
+const {createWidgetEndpoint}=require('../v074/widget-endpoint');
+const {readCookie,SESSION}=require('../../v073-passkey/http');
+test('signed passkey session reads the exact existing RLS-protected 64-field transaction and returns only the allowed contact summary',async t=>{
+ const z=await fixture(t),{svc,authorization}=z.f;
+ await z.admin.query('TRUNCATE public.transaction_audit,public.transaction_access,public.transaction_records');
+ // Reuse the original fictional records and the pure prospective importer. No real data.
+ const source={readyForReview:true,readyForImport:false,issues:[],records:[{dealId:44,personId:33,values:records[0].values},{dealId:45,personId:34,values:records[1].values}]};
+ const plan=reviewStorage({source,fields,valid,accountId:11,userId:22,existingRecords:[],existingAccess:[],targetClass:'isolated-fictional-rehearsal'});
+ a.equal(plan.writeAuthorization,false);a.equal(plan.records.length,2);a.equal(plan.access.length,2);
+ for(const r of plan.records)await z.admin.query('INSERT INTO public.transaction_records(account_id,deal_id,revision,field_values) VALUES($1,$2,$3,$4)',[r.account_id,r.deal_id,r.revision,JSON.stringify(r.field_values)]);
+ for(const g of plan.access)await z.admin.query('INSERT INTO public.transaction_access(account_id,deal_id,user_id,person_id,can_edit) VALUES($1,$2,$3,$4,$5)',[g.account_id,g.deal_id,g.user_id,g.person_id,g.can_edit]);
+ const p=new Pool({host:socket,user:'review074_runtime_login',database:'postgres',max:1,connectionTimeoutMillis:5000,query_timeout:10000});t.after(()=>p.end());
+ const cfg={pool:p,authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,targetClass:'isolated-fictional-rehearsal'};
+ const loader=createRecordLoader(cfg);
+ const verifyContext=async x=>x.signature==='synthetic-signature'?{context:'person',account:{id:11},user:{id:22},person:{id:x.context===one.context?33:x.context===two.context?34:0}}:null;
+ const makeEndpoint=(overrides={})=>createWidgetEndpoint({origin,authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:async()=>true,readSession:req=>readCookie(req,SESSION),...overrides});
+ const call=(endpoint,session,launch)=>endpoint(new Request(origin+'/widget/summary',{method:'POST',headers:{origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',cookie:SESSION+'='+session},body:JSON.stringify(launch)}),'a'.repeat(64));
+ const first=await svc.begin(one),s=await svc.complete(first.binding,one,z.response(first.options));
+ const second=await svc.begin(two),q=await svc.complete(second.binding,two,z.response(second.options,{counter:2}));
+ const endpoint=makeEndpoint();
+ const r=await call(endpoint,s,one);a.equal(r.status,200);a.equal(r.headers.get('cache-control'),'no-store');const b=await r.json();a.deepEqual(b.records.map(x=>x.id),[44]);a.equal(b.records[0].property,records[0].values[0]);a.ok(b.records[0].sections.length>0);a.ok(!JSON.stringify(b).includes(records[0].values[1]));a.ok(!('values' in b.records[0]));a.ok(!('personId' in b.records[0]));
+ const closed=await (await call(endpoint,q,two)).json();a.deepEqual(closed.records.map(x=>x.id),[45]);a.equal(closed.records[0].status,'Closed');a.deepEqual(closed.records[0].deadlines,[]);
+ a.equal((await call(endpoint,s,two)).status,403);
+ const auth=await authorization.authenticate(s);await a.rejects(()=>loader.loadRecord(auth,45,s));await a.rejects(()=>loader.loadRecord({...auth,personId:34},44,s));
+ // GUC scope is transaction-local and never leaks through the reused pool connection.
+ a.equal((await p.query('SELECT count(*)::int AS n FROM public.transaction_records')).rows[0].n,0);
+ await z.runtime.query('BEGIN');
+ try{
+  await z.runtime.query("SELECT set_config('tracker.account','11',true),set_config('tracker.user','22',true),set_config('tracker.person','33',true)");
+  a.deepEqual((await z.runtime.query('SELECT deal_id::int AS id FROM public.transaction_records ORDER BY deal_id')).rows,[{id:44}]);
+  a.equal((await z.runtime.query("UPDATE public.transaction_records SET revision=revision+1 WHERE deal_id=44")).rowCount,0);
+ }finally{await z.runtime.query('ROLLBACK')}
+ // A separately revoked storage ACL must fail even though the auth scope remains enabled.
+ const revoked=makeEndpoint({loadRecord:async(...args)=>{const value=await loader.loadRecord(...args);await z.admin.query('DELETE FROM public.transaction_access WHERE person_id=33');return value}});
+ a.equal((await call(revoked,s,one)).status,403);a.equal((await call(endpoint,s,one)).status,403);
+ a.equal((await call(endpoint,q,two)).status,200);
+ a.equal((await z.admin.query('SELECT count(*)::int AS n FROM public.transaction_audit')).rows[0].n,0);
+ a.deepEqual((await z.admin.query('SELECT revision::int AS revision FROM public.transaction_records ORDER BY deal_id')).rows,[{revision:0},{revision:0}]);
+});
