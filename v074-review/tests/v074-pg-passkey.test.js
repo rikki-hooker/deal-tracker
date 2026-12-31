@@ -198,6 +198,7 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  a.equal((await z.admin.query('SELECT revision::int AS n FROM public.transaction_records')).rows[0].n,0);
 });
 const {createPgEnrollmentReview,createEnrollmentReview}=require('../v074/multi-contact-enrollment-review');
+const {createEnrollmentHttpReview}=require('../v074/enrollment-http-review');
 test('real isolated WebAuthn registration and possession require distinct approval, activate one owner credential, and recover by irreversible revocation',async t=>{
  const z=await fixture(t),{svc,authorization}=z.f;
  const [operator,approver]=await Promise.all([connect('review074_operator_login'),connect('review074_approver_login')]);t.after(()=>Promise.all([operator.end(),approver.end()]));
@@ -218,15 +219,25 @@ test('real isolated WebAuthn registration and possession require distinct approv
  const repo=createPgEnrollmentReview({pool:z.auth1,targetClass:'isolated-fictional-rehearsal'});
  const enrollment=createEnrollmentReview({origin,authorization,repo,lib,targetClass:'isolated-fictional-rehearsal'});
  await a.rejects(()=>enrollment.begin({...two,cap}));await a.rejects(()=>enrollment.begin({...one,cap:b64(randomBytes(32))}));
- const opts=await enrollment.begin({...one,cap});a.equal(opts.rp.id,rpID);a.equal(opts.authenticatorSelection.userVerification,'required');
+ const gatePool=new Pool({host:socket,user:'review074_gate_login',database:'postgres',max:2,connectionTimeoutMillis:5000,query_timeout:10000});t.after(()=>gatePool.end());
+ const limiter=distributed(z.auth1),bucket=Date.now();
+ const http=createEnrollmentHttpReview({input:z.input,origin,rateKey:Buffer.alloc(32,31),pool:gatePool,service:enrollment,limit:(k,n)=>limiter.limit(k,bucket,n)});
+ const request=(path,body,extra={})=>http(new Request(origin+path,{method:'POST',headers:{host:rpID,'x-forwarded-host':rpID,'x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.12',origin,'sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',...extra},body:JSON.stringify(body)}));
+ const begin={...one,cap};
+ for(const path of ['/widget/summary','/passkey/start','/enrollment/activate','/enrollment/start?cap=bad'])a.equal((await request(path,begin)).status,403);
+ for(const h of [{cookie:'anything=1'},{authorization:'Bearer fake'},{origin:'https://evil.example'},{'sec-fetch-site':'cross-site'}])a.equal((await request('/enrollment/start',begin,h)).status,403);
+ await z.admin.query('SELECT pg_advisory_lock(490072,1),pg_advisory_lock(490072,2)');
+ try{a.equal((await request('/enrollment/start',begin)).status,503)}finally{await z.admin.query('SELECT pg_advisory_unlock_all()')}
+ const started=await request('/enrollment/start',begin);a.equal(started.status,200);a.equal(started.headers.get('set-cookie'),null);a.equal(started.headers.get('cache-control'),'no-store');
+ const {options:opts}=await started.json();a.equal(opts.rp.id,rpID);a.equal(opts.authenticatorSelection.userVerification,'required');
  await a.rejects(()=>enrollment.begin({...one,cap}));
  await a.rejects(()=>svc.begin(one)); // no active credential yet
  const response=z.registration(opts);
  await a.rejects(()=>enrollment.register({...two,cap,response}));
- const possession=await enrollment.register({...one,cap,response});a.equal(possession.userVerification,'required');
+ const registered=await request('/enrollment/register',{...one,cap,response});a.equal(registered.status,200);a.equal(registered.headers.get('set-cookie'),null);const {options:possession}=await registered.json();a.equal(possession.userVerification,'required');
  await a.rejects(()=>enrollment.register({...one,cap,response}));
  await a.rejects(()=>enrollment.possess({...one,cap,response:z.response(possession,{corrupt:true})}));
- const receipt=await enrollment.possess({...one,cap,response:z.response(possession)});a.equal(receipt.pending,true);a.match(receipt.fingerprint,/^[a-f0-9]{64}$/);
+ const possessed=await request('/enrollment/possess',{...one,cap,response:z.response(possession)});a.equal(possessed.status,200);a.equal(possessed.headers.get('set-cookie'),null);const receipt=await possessed.json();a.deepEqual(Object.keys(receipt).sort(),['fingerprint','pending']);a.equal(receipt.pending,true);a.match(receipt.fingerprint,/^[a-f0-9]{64}$/);
  await a.rejects(()=>enrollment.possess({...one,cap,response:z.response(possession)}));
  a.equal(await activate(receipt.fingerprint),false);a.equal(await review('f'.repeat(64)),false);
  await a.rejects(()=>review(receipt.fingerprint,operator),e=>e.code==='42501');

@@ -321,3 +321,23 @@ test('existing admission guard controls page visibility and does not permit an e
  const closed=gateFixture({enabled:false,draining:true}),held=guardedFixture(closed),run=createGuardedWidgetReview({...held.config,assertionDependencies:aDeps,pagesEnabled:true});
  a.equal((await run(pageRequest(embeddedPath,{'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}))).status,503);a.equal(held.provider.calls.length,0);a.equal(z.calls.length,0);
 });
+const {createEnrollmentHttpReview}=require('../v074/enrollment-http-review');
+test('held enrollment admits only exact POST paths with closed and drained gate, never business or activation paths',async()=>{
+ let calls=0;const body={...signedLaunch(),cap:Buffer.alloc(32,1).toString('base64url')};
+ const g=gateFixture({enabled:false,draining:false});
+ const config={input:multiFixture,origin:reviewOrigin,rateKey:Buffer.alloc(32,3),pool:g.pool,clock:()=>3000,limit:async()=>true,service:{begin:async()=>{calls++;return {challenge:body.cap,unexpected:'private'}},register:async()=>{calls++;return {challenge:body.cap}},possess:async()=>{calls++;return {pending:true,fingerprint:'a'.repeat(64)}}}};
+ const run=createEnrollmentHttpReview(config);
+ for(const path of ['/embedded','/widget/summary','/passkey/start','/enrollment/activate','/enrollment/start?cap=fake'])a.equal((await run(guardedRequest(body,{},path))).status,403);
+ for(const h of [{cookie:'x=y'},{authorization:'Bearer fake'},{origin:'https://evil.example'},{'sec-fetch-site':'cross-site'}])a.equal((await run(guardedRequest(body,h,'/enrollment/start'))).status,403);
+ a.equal(calls,0);
+ const r=await run(guardedRequest(body,{},'/enrollment/start'));a.equal(r.status,200);a.equal(r.headers.get('set-cookie'),null);a.deepEqual(await r.json(),{options:{challenge:body.cap}});a.equal(calls,1);
+ const q=await run(guardedRequest({...body,response:{}},{},'/enrollment/possess'));a.equal(q.status,200);a.deepEqual(await q.json(),{pending:true,fingerprint:'a'.repeat(64)});a.equal(calls,2);
+ for(const state of [{enabled:true},{enabled:false,draining:true},{enabled:false,lock:false},{enabled:false,slots:false}]){
+  const held=gateFixture(state),v=createEnrollmentHttpReview({...config,pool:held.pool});a.equal((await v(guardedRequest(body,{},'/enrollment/start'))).status,503);
+ }
+ a.equal(calls,2);
+ const limited=createEnrollmentHttpReview({...config,limit:async()=>false});a.equal((await limited(guardedRequest(body,{},'/enrollment/start'))).status,429);
+ const expired=createEnrollmentHttpReview({...config,clock:()=>1000000});a.equal((await expired(guardedRequest(body,{},'/enrollment/start'))).status,503);
+ a.throws(()=>createEnrollmentHttpReview({...config,origin:'https://real.invalid'}));
+ a.equal(calls,2);
+});
