@@ -4,7 +4,7 @@ const exact = (a,b) => !!a&&!!b&&['accountId','userId','personId'].every(k=>Numb
 const deny=()=>{throw Error('Unavailable')};
 const noncePattern=/^[A-Za-z0-9_-]{43}$/;
 // A signed FUB context alone never suffices. Authenticated session and current membership are required.
-async function readWidget({session,context,verifyContext,authenticate,permittedDeals,loadRecord,project,clock=Date.now}) {
+async function readWidget({session,context,verifyContext,authenticate,permittedDeals,loadRecord,confirmRecordAccess,project,clock=Date.now}) {
  if(typeof session!=='string'||!session||typeof context!=='object'||!context)deny();
  const signed=await verifyContext(context);
  if(!signed||'example' in signed||'debugState' in signed||signed.context!=='person')deny();
@@ -16,7 +16,7 @@ async function readWidget({session,context,verifyContext,authenticate,permittedD
  if(!Array.isArray(ids)||ids.length>100||new Set(ids).size!==ids.length||!ids.every(x=>Number.isSafeInteger(x)&&x>0))deny();
  const records=[];
  for(const id of ids) {
-  const record=await loadRecord(auth,id);
+  const record=await loadRecord(auth,id,session);
   if(!record||record.id!==id||record.personId!==claims.personId||record.accountId!==claims.accountId)deny();
   const summary=await project(record);
   if(!summary||summary.id!==id)deny();
@@ -27,6 +27,7 @@ async function readWidget({session,context,verifyContext,authenticate,permittedD
  if(!validSession(renewed,clock())||!['generation','policyDigest','issuedAt','expiresAt'].every(k=>renewed[k]===auth[k]))deny();
  const again=await permittedDeals(renewed);
  if(!Array.isArray(again)||again.length!==ids.length||!ids.every(x=>again.includes(x)))deny();
+ if(typeof confirmRecordAccess!=='function')deny();for(const id of ids)if(await confirmRecordAccess(renewed,id,session)!==true)deny();
  const now=clock();if(!validSession(renewed,now))deny();
  return {expiresAt:Math.min(now+60000,renewed.expiresAt),records};
 }
