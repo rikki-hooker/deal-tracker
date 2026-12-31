@@ -142,3 +142,75 @@ test('widget fails closed when storage ACL is revoked before response or recheck
  await a.rejects(()=>readWidget({...widget,confirmRecordAccess:async()=>false}));
  await a.rejects(()=>readWidget({...widget,confirmRecordAccess:undefined}));
 });
+const {createProviderReview}=require('../v074/provider-review');
+const {createGuardedWidgetReview}=require('../v074/guarded-widget-review');
+const {createHmac}=require('node:crypto');
+const syntheticSecret='fictional-signing-fixture';
+const signedLaunch=(c=signed)=>{const context=Buffer.from(JSON.stringify(c)).toString('base64url');return {context,signature:createHmac('sha256',syntheticSecret).update(context).digest('hex')}};
+const providerClaims={accountId:11,userId:22,personId:33,dealId:44};
+function providerFixture(overrides={}){
+ const calls=[];
+ const send=async(url,opts)=>{
+  calls.push(url);a.equal(opts.method,'GET');a.equal(opts.redirect,'error');a.equal(opts.headers.Authorization,'Basic '+Buffer.from('fictional-key:').toString('base64'));a.equal(opts.headers['X-System'],'fictional-system');a.equal(opts.headers['X-System-Key'],'fictional-system-key');a.ok(opts.signal instanceof AbortSignal);
+  const u=new URL(url);a.equal(u.origin,'https://api.followupboss.com');
+  if(u.pathname==='/v1/identity')return Response.json(overrides.identity||{account:{id:11},user:{id:22}});
+  const n=Number(u.pathname.split('/').at(-1));
+  if(u.pathname.startsWith('/v1/people/'))return Response.json(overrides.person||{id:n});
+  a.equal(u.pathname,'/v1/deals');a.equal(u.searchParams.get('limit'),'100');a.equal(u.searchParams.get('includeArchived'),'1');
+  const id=u.searchParams.get('personId')==='33'?44:45;
+  if(overrides.response)return overrides.response();
+  return Response.json(overrides.deals||{_metadata:{collection:'deals',offset:0,total:1,next:null,nextLink:null},deals:[{id,status:'Archived'}]});
+ };
+ return {calls,...createProviderReview({input:multiFixture,key:'fictional-key',system:'fictional-system',systemKey:'fictional-system-key',secret:syntheticSecret,send,clock:()=>3000})};
+}
+test('pinned FUB verifier accepts only signed reviewed person context and excludes sample/debug',()=>{
+ const p=providerFixture(),x=signedLaunch();a.deepEqual(p.verifyContext(x),signed);
+ a.equal(p.verifyContext({...x,signature:'0'.repeat(64)}),null);
+ for(const c of [{...signed,example:false},{...signed,debugState:'working'},{...signed,person:{id:99}},{...signed,user:{id:99}},{...signed,account:{id:99}}])a.equal(p.verifyContext(signedLaunch(c)),null);
+ a.equal(p.calls.length,0);
+});
+test('provider transport permits only reviewed account/user/person/deal GETs and includes archived relationships',async()=>{
+ const p=providerFixture();a.deepEqual(await p.readMembership(providerClaims),{accountId:11,userId:22,personId:33,relationshipDealIds:[44],complete:true});
+ a.equal(p.calls.length,3);a.equal(p.calls[2],'https://api.followupboss.com/v1/deals?personId=33&limit=100&includeArchived=1');
+ for(const c of [{...providerClaims,accountId:99},{...providerClaims,userId:99},{...providerClaims,personId:99},{...providerClaims,dealId:45}])a.equal(await p.readMembership(c),null);
+ a.equal(p.calls.length,3);a.deepEqual((await p.readMembership({...providerClaims,personId:34,dealId:45})).relationshipDealIds,[45]);
+});
+test('provider denies incomplete, duplicate, mismatched, deleted or malformed relationship responses',async()=>{
+ const m={collection:'deals',offset:0,total:1,next:null,nextLink:null};
+ for(const deals of [{deals:[{id:44}]},{_metadata:{...m,total:2},deals:[{id:44}]},{_metadata:{...m,next:'cursor'},deals:[{id:44}]},{_metadata:{...m,nextLink:'https://evil.example'},deals:[{id:44}]},{_metadata:{...m,total:2},deals:[{id:44},{id:44}]},{_metadata:m,deals:[{id:45}]},{_metadata:m,deals:[{id:44,status:'Deleted'}]},{_metadata:{...m,offset:1},deals:[{id:44}]}])a.equal(await providerFixture({deals}).readMembership(providerClaims),null);
+ a.equal(await providerFixture({identity:{account:{id:11},user:{id:99}}}).readMembership(providerClaims),null);
+ a.equal(await providerFixture({person:{id:34}}).readMembership(providerClaims),null);
+ for(const response of [()=>new Response('bad',{status:429}),()=>new Response('bad',{status:200}),()=>new Response('x',{headers:{'content-length':'1048577'}})])a.equal(await providerFixture({response}).readMembership(providerClaims),null);
+});
+function gateFixture({enabled=true,draining=false,slots=true,lock=true}={}){
+ const events=[];let discarded=null;
+ const pool={connect:async()=>({query:async(sql,args)=>{events.push(sql);if(sql.includes('pg_try_advisory_lock_shared'))return {rows:[{ok:lock}]};if(sql.includes('SELECT enabled,draining'))return {rows:[{enabled,draining}]};if(sql.includes('pg_try_advisory_lock('))return {rows:[{ok:slots}]};if(sql.includes('pg_advisory_unlock'))return {rows:[{ok:true}]};throw Error('Unexpected fixture query')},release:bad=>{discarded=bad;events.push('release')}})};
+ return {pool,events,get discarded(){return discarded}};
+}
+const reviewOrigin='https://fixture.example';
+function guardedFixture(gate,overrides={}){
+ const p=providerFixture(),m=createMultiContactReview({...multiConfig,...p});let loads=0;
+ const endpointDependencies={...widget,verifyContext:p.verifyContext,authenticate:m.authenticate,permittedDeals:m.permittedDeals,loadRecord:async(...args)=>{loads++;return widget.loadRecord(...args)},limit:async()=>true,readSession:()=>multiToken,...overrides};
+ const config={input:multiFixture,origin:reviewOrigin,frameOrigin:'https://fub.example',rateKey:Buffer.alloc(32,7),pool:gate.pool,endpointDependencies,clock:()=>3000};
+ return {dispatch:createGuardedWidgetReview(config),config,provider:p,get loads(){return loads}};
+}
+function guardedRequest(launch=signedLaunch(),headers={},path='/widget/summary',method='POST'){
+ return new Request(reviewOrigin+path,{method,headers:{origin:reviewOrigin,host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',...headers},body:method==='POST'?JSON.stringify(launch):undefined});
+}
+test('actual existing candidate and global admission guard dispatch only the authorized signed summary',async()=>{
+ const g=gateFixture(),v=guardedFixture(g);const r=await v.dispatch(guardedRequest());a.equal(r.status,200);a.equal(r.headers.get('cache-control'),'no-store');a.deepEqual((await r.json()).records.map(x=>x.id),[44]);a.equal(v.loads,1);
+ a.ok(g.events.some(x=>x.includes('pg_try_advisory_lock_shared')));a.ok(g.events.some(x=>x.includes('pg_advisory_unlock_shared')));a.equal(g.events.at(-1),'release');a.equal(g.discarded,false);
+ const wrong=await v.dispatch(guardedRequest(signedLaunch({...signed,person:{id:34}})));a.equal(wrong.status,403);a.equal(v.loads,1);
+});
+test('closed/draining gate, unavailable shared lock or global slots prevent provider and storage access',async()=>{
+ for(const options of [{enabled:false,draining:true},{enabled:true,draining:true},{lock:false},{slots:false}]){
+  const g=gateFixture(options),v=guardedFixture(g);const r=await v.dispatch(guardedRequest());a.equal(r.status,503);a.equal(v.loads,0);a.equal(v.provider.calls.length,0);a.equal(g.events.at(-1),'release');
+ }
+});
+test('guarded composition denies wrong ingress, routes, expired policy, production origins and policy mismatch',async()=>{
+ const gate=gateFixture(),v=guardedFixture(gate);
+ for(const req of [guardedRequest(signedLaunch(),{host:'wrong.example'}),guardedRequest(signedLaunch(),{'x-forwarded-host':'wrong.example'}),guardedRequest(signedLaunch(),{'x-vercel-forwarded-for':'not-ip'}),guardedRequest(signedLaunch(),{authorization:'Bearer fixture'}),guardedRequest(signedLaunch(),{},'/records'),guardedRequest(signedLaunch(),{},'/widget/summary?foo=1'),guardedRequest(signedLaunch(),{},'/widget/summary','GET')])a.equal((await v.dispatch(req)).status,403);
+ a.equal(gate.events.length,0);a.throws(()=>createGuardedWidgetReview({...v.config,origin:'https://production.invalid'}));
+ const expired=createGuardedWidgetReview({...v.config,clock:()=>multiFixture.expiresAt});a.equal((await expired(guardedRequest())).status,503);a.equal(gate.events.length,0);
+ const bad=guardedFixture(gate,{authenticate:async()=>({...multiClaims(),policyDigest:'f'.repeat(64)})});a.equal((await bad.dispatch(guardedRequest())).status,403);a.equal(bad.loads,0);
+});
