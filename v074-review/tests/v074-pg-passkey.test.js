@@ -76,7 +76,7 @@ const {reviewStorage}=require('../v074/storage-review');
 const {createRecordLoader}=require('../v074/record-loader-review');
 const {createProjector}=require('../v074/widget-project');
 const {createWidgetEndpoint}=require('../v074/widget-endpoint');
-const {readCookie,SESSION}=require('../../v073-passkey/http');
+const {readCookie,SESSION,BIND}=require('../../v073-passkey/http');
 test('signed passkey session reads the exact existing RLS-protected 64-field transaction and returns only the allowed contact summary',async t=>{
  const z=await fixture(t),{svc,authorization}=z.f;
  await z.admin.query('TRUNCATE public.transaction_audit,public.transaction_access,public.transaction_records');
@@ -143,18 +143,30 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  a.deepEqual(await readGate(),{enabled:false,draining:true});await a.rejects(()=>gate.query('UPDATE tracker_release_gate SET enabled=true WHERE id=1'),e=>e.code==='42501');
  const loader=createRecordLoader({pool:runtime,authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,targetClass:'isolated-fictional-rehearsal'});
  const rate=distributed(z.auth1),fixedBucket=Date.now(),rateKey=Buffer.alloc(32,17);
- const run=createGuardedWidgetReview({input:z.input,origin,frameOrigin:'https://fub.example',rateKey,pool:gate,endpointDependencies:{authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext:z.provider.verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:(k,max)=>rate.limit(k,fixedBucket,max),readSession:req=>readCookie(req,SESSION)}});
- const call=token=>run(new Request(origin+'/widget/summary',{method:'POST',headers:{origin,host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',cookie:SESSION+'='+token},body:JSON.stringify(launch)}));
- // Direct issuance only in the synthetic lab; the held guarded widget cannot enroll.
- const x=await svc.begin(launch),s=await svc.complete(x.binding,launch,z.response(x.options)),before=providerCalls;
- a.equal((await call(s)).status,503);a.equal(providerCalls,before);
+ const run=createGuardedWidgetReview({input:z.input,origin,frameOrigin:'https://fub.example',rateKey,pool:gate,endpointDependencies:{authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext:z.provider.verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:(k,max)=>rate.limit(k,fixedBucket,max),readSession:req=>readCookie(req,SESSION)},assertionDependencies:{service:svc,revoke:z.f.repo.revoke}});
+ const request=(path,body,cookie)=>run(new Request(origin+path,{method:'POST',headers:{origin,host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',...(cookie?{cookie}:{})},body:JSON.stringify(body)}));
+ const call=token=>request('/widget/summary',launch,SESSION+'='+token);
+ const before=providerCalls;
+ a.equal((await request('/passkey/start',launch)).status,503);a.equal((await call(Buffer.alloc(32).toString('base64url'))).status,503);a.equal(providerCalls,before);
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,0);
  // Use the existing two-party procedure; no owner override or gate update.
  const generation=(await z.admin.query('SELECT generation FROM tracker_release_gate')).rows[0].generation;
  a.equal((await operator.query('SELECT tracker_finish_drain($1) AS ok',[generation])).rows[0].ok,true);
  const ticket='fictional-reviewed-ticket';await a.rejects(()=>operator.query('SELECT tracker_approve_release($1)',[ticket]));
  await approver.query('SELECT tracker_approve_release($1)',[ticket]);await operator.query('SELECT tracker_enable_release($1)',[ticket]);a.deepEqual(await readGate(),{enabled:true,draining:false});
- const out=await call(s);a.equal(out.status,200);a.deepEqual((await out.json()).records.map(x=>x.id),[44]);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,2);
+ // Real signed assertion through the actual held HTTP handler, not direct issuance.
+ const start=await request('/passkey/start',launch);a.equal(start.status,200);
+ const startBody=await start.json();a.deepEqual(Object.keys(startBody),['options']);
+ const bind=start.headers.getSetCookie();a.equal(bind.length,1);a.match(bind[0],/; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=/);
+ const binding=bind[0].split(';')[0];a.ok(binding.startsWith(BIND+'='));
+ const proof={...launch,response:z.response(startBody.options)};
+ const complete=await request('/passkey/complete',proof,binding);a.equal(complete.status,200);a.deepEqual(await complete.json(),{authenticated:true});
+ const cookies=complete.headers.getSetCookie();a.equal(cookies.length,2);a.match(cookies[0],/Max-Age=0$/);
+ const session=cookies[1].split(';')[0];a.ok(session.startsWith(SESSION+'='));const s=session.slice(SESSION.length+1);
+ a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session WHERE digest=$1',[hash(s)])).rows[0].n,1);
+ a.equal((await request('/passkey/complete',proof,binding)).status,403);
+ a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session')).rows[0].n,1);
+ const out=await call(s);a.equal(out.status,200);a.deepEqual((await out.json()).records.map(x=>x.id),[44]);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,4);
  // Both global slots held by a separate backend: fail before provider access.
  await blocker.query('SELECT pg_advisory_lock(490072,1),pg_advisory_lock(490072,2)');
  const after=providerCalls;try{a.equal((await call(s)).status,503);a.equal(providerCalls,after)}finally{await blocker.query('SELECT pg_advisory_unlock_all()')}
@@ -162,6 +174,8 @@ test('held guarded widget uses real two-party release gate, distributed limiter,
  const ipKey=createHmac('sha256',rateKey).update('192.0.2.1').digest('hex');
  for(let i=0;i<29;i++)a.equal(await rate.limit('widget:'+ipKey,fixedBucket,30),true);
  a.equal((await call(s)).status,429);a.equal(providerCalls,after);
+ const logout=await request('/logout',{},session);a.equal(logout.status,200);a.ok(logout.headers.getSetCookie().every(x=>x.endsWith('Max-Age=0')));
+ a.equal(await authorization.authenticate(s),null);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM review074.session')).rows[0].n,0);
  const drain=(await operator.query('SELECT tracker_begin_drain() AS g')).rows[0].g;
  a.deepEqual(await readGate(),{enabled:false,draining:true});a.equal((await call(s)).status,503);
  a.equal((await operator.query('SELECT tracker_finish_drain($1) AS ok',[drain])).rows[0].ok,true);
