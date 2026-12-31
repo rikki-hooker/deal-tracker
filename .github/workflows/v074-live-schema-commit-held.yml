@@ -1,0 +1,37 @@
+name: V0.7.4 held live schema commit and recovery fixture
+on:
+  push:
+    branches: [v0.7.4-live-schema-held-review]
+    paths:
+      - 'v074-schema-review/live-schema-*.cjs'
+      - 'v074-schema-review/mac-live-schema.cjs'
+      - '.github/workflows/v074-live-schema-commit-held.yml'
+permissions:
+  contents: read
+jobs:
+  commit-fictional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Verify held flags and fixed production candidate digest without connecting
+        run: |
+          node -e "const a=require('node:assert/strict');a.equal(require('./v071/neon-release.json'),null);for(const f of ['v072','v073','v073-passkey'])a.equal(require('./'+f+'/activation.json'),null);a.equal(require('./vercel.json').git.deploymentEnabled,false);a.equal(require('./package-lock.json').packages['node_modules/pg'].version,'8.16.3')"
+          node --check v074-schema-review/mac-live-schema.cjs
+          node --check v074-schema-review/live-schema-core.cjs
+          node --check v074-schema-review/live-schema-fixture.cjs
+          node v074-schema-review/live-schema-plan.cjs
+      - name: Install locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Actual isolated PG18.7 encrypted recovery, forced rollback and independent fictional commit
+        run: |
+          docker pull postgres:18.7
+          docker run --rm --network none --user postgres --entrypoint /node \
+            -e GITHUB_ACTIONS=true -e V074_SCHEMA_FIXTURE=socket-only \
+            -v "$PWD:/repo:ro" -v "$(readlink -f "$(command -v node)"):/node:ro" \
+            postgres:18.7 /repo/v074-schema-review/live-schema-fixture.cjs
