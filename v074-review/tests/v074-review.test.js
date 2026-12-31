@@ -214,3 +214,44 @@ test('guarded composition denies wrong ingress, routes, expired policy, producti
  const expired=createGuardedWidgetReview({...v.config,clock:()=>multiFixture.expiresAt});a.equal((await expired(guardedRequest())).status,503);a.equal(gate.events.length,0);
  const bad=guardedFixture(gate,{authenticate:async()=>({...multiClaims(),policyDigest:'f'.repeat(64)})});a.equal((await bad.dispatch(guardedRequest())).status,403);a.equal(bad.loads,0);
 });
+const {createAssertionHttpReview}=require('../v074/assertion-http-review');
+const {SESSION,BIND}=require('../../v073-passkey/http');
+const {hash:sessionHash}=require('../v074/multi-contact-passkey-review');
+const cookieBinding=Buffer.alloc(32,5).toString('base64url'),cookieSession=Buffer.alloc(32,6).toString('base64url');
+function assertionFixture(overrides={}){
+ const calls=[],revoked=[];
+ const service={begin:async b=>{calls.push('begin');a.deepEqual(b,signedLaunch());return {binding:cookieBinding,options:{challenge:'fictional-challenge'}}},complete:async(b,launch,response)=>{calls.push('complete');a.equal(b,cookieBinding);a.deepEqual(launch,signedLaunch());a.equal(response.type,'public-key');return cookieSession}};
+ const config={origin:reviewOrigin,policy:createPolicy(multiFixture),service,authenticate:async()=>multiClaims(),revoke:async d=>{revoked.push(d);return true},limit:async()=>true,clock:()=>3000,...overrides};
+ const run=createAssertionHttpReview(config);
+ const call=(path,body,headers={})=>run(guardedRequest(body,headers,path),'a'.repeat(64));
+ return {calls,revoked,config,run,call};
+}
+test('assertion HTTP uses existing secure binding and session cookies without returning either token in JSON',async()=>{
+ const z=assertionFixture(),start=await z.call('/passkey/start',signedLaunch());a.equal(start.status,200);a.deepEqual(await start.json(),{options:{challenge:'fictional-challenge'}});
+ const binding=start.headers.getSetCookie();a.equal(binding.length,1);a.match(binding[0],new RegExp('^'+BIND+'='+cookieBinding+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=60$'));
+ const done=await z.call('/passkey/complete',{...signedLaunch(),response:{type:'public-key'}},{cookie:BIND+'='+cookieBinding});
+ a.equal(done.status,200);a.deepEqual(await done.json(),{authenticated:true});a.equal(done.headers.get('cache-control'),'no-store');
+ a.deepEqual(done.headers.getSetCookie(),[BIND+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0',SESSION+'='+cookieSession+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=899']);
+ const out=await z.call('/logout',{}, {cookie:SESSION+'='+cookieSession});a.equal(out.status,200);a.deepEqual(z.revoked,[sessionHash(cookieSession)]);a.ok(out.headers.getSetCookie().every(c=>c.endsWith('Max-Age=0')));
+});
+test('assertion HTTP denies duplicate and invalid cookies, cross-origin, preexisting sessions and unsupported routes',async()=>{
+ const z=assertionFixture(),body={...signedLaunch(),response:{type:'public-key'}};
+ for(const [p,b,h] of [['/passkey/start',signedLaunch(),{cookie:SESSION+'='+cookieSession}],['/passkey/start',signedLaunch(),{cookie:BIND+'=invalid'}],['/passkey/complete',body,{}],['/passkey/complete',body,{cookie:BIND+'='+cookieBinding+'; '+BIND+'='+cookieBinding}],['/passkey/complete',body,{cookie:BIND+'='+cookieBinding+'; '+SESSION+'='+cookieSession}],['/passkey/start',signedLaunch(),{origin:'https://evil.example'}],['/passkey/start',signedLaunch(),{'sec-fetch-site':'cross-site'}],['/passkey/start',signedLaunch(),{authorization:'Bearer x'}],['/passkey/enroll/start',signedLaunch(),{}],['/records',{},{}]])a.equal((await z.call(p,b,h)).status,403);
+ a.equal(z.calls.length,0);a.equal(z.revoked.length,0);
+});
+test('assertion HTTP expires binding and session with policy and revokes an issued token if post-issuance checks fail',async()=>{
+ const wrong=assertionFixture({authenticate:async()=>({...multiClaims(),policyDigest:'f'.repeat(64)})});
+ const result=await wrong.call('/passkey/complete',{...signedLaunch(),response:{type:'public-key'}},{cookie:BIND+'='+cookieBinding});a.equal(result.status,403);a.deepEqual(wrong.revoked,[sessionHash(cookieSession)]);a.equal(result.headers.getSetCookie().length,0);
+ const short=assertionFixture({authenticate:async()=>({...multiClaims(),expiresAt:5500})});const ok=await short.call('/passkey/complete',{...signedLaunch(),response:{type:'public-key'}},{cookie:BIND+'='+cookieBinding});a.equal(ok.status,200);a.match(ok.headers.getSetCookie()[1],/Max-Age=2$/);
+ const limited=assertionFixture({limit:async()=>false});a.equal((await limited.call('/passkey/start',signedLaunch())).status,429);
+ const expired=assertionFixture({clock:()=>multiFixture.expiresAt});a.equal((await expired.call('/passkey/start',signedLaunch())).status,403);
+});
+test('held guard requires explicit assertion dependency and closed gate denies before challenge issuance',async()=>{
+ const g=gateFixture(),v=guardedFixture(g),start=guardedRequest(signedLaunch(),{},'/passkey/start');a.equal((await v.dispatch(start)).status,403);a.equal(g.events.length,0);
+ const z=assertionFixture(),closed=gateFixture({enabled:false,draining:true}),held=guardedFixture(closed);
+ const run=createGuardedWidgetReview({...held.config,assertionDependencies:{service:z.config.service,revoke:z.config.revoke}});
+ a.equal((await run(guardedRequest(signedLaunch(),{},'/passkey/start'))).status,503);a.equal(z.calls.length,0);
+ const open=createGuardedWidgetReview({...v.config,assertionDependencies:{service:z.config.service,revoke:z.config.revoke}});
+ const r=await open(guardedRequest(signedLaunch(),{},'/passkey/start'));a.equal(r.status,200);a.equal(r.headers.getSetCookie().length,1);a.deepEqual(z.calls,['begin']);
+ a.equal((await open(guardedRequest(signedLaunch(),{},'/passkey/enroll/start'))).status,403);
+});
