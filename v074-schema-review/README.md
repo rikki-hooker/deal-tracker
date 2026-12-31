@@ -1,0 +1,9 @@
+# V0.7.4 live-target migration review — held
+
+Target metadata (not a connection string): Neon project round-shadow-26969002, main branch br-crimson-forest-bmc5srkd, endpoint ep-square-unit-bmznodlw, PostgreSQL 18.7, isolated from TESTING. User authorized resource creation and continued protection-preserving preparation.
+
+This offline generator pins all 12 V071 base migrations and the 3 held V074 database review artifacts to their exact SHA-256. It assembles the base DDL and V074 passkey/enrollment schema without fixture rows or login creation. It preserves the disabled/draining gate, preserves historical OAuth objects for rollback compatibility, and revokes transaction update privileges for read-only V074. The only direct row inserted is the gate singleton. The functions still define future scoped actions; none are invoked. Owner membership for DDL is temporary.
+
+Output **must never be run on Neon**. It requires disposable database name, Unix socket, network disabled, exact server version, and fixed fixture token; ends unconditionally with ROLLBACK. CI uses a disposable local PG cluster with distinct non-superuser migration owner and independent rollback observation. No database credentials or actual records are contained or used.
+
+Before production migration: independently verify exact new endpoint hostname and TLS, owned project/branch, database and owner identity, empty full catalog and provider defaults (not just table count), Auth and Data API disabled, provider capacity, and independently authenticated encrypted baseline recovery. Adapt the validated DDL to a separate reviewed transaction runner with bounded immutable manifest, independent postcommit catalog verification, receipt and ambiguity-safe no retry rule. No runtime login/password provisioning, real data import, gate change or app deployment is included.
