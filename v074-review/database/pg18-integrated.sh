@@ -65,3 +65,19 @@ GRANT review074_enrollment_operator TO review074_operator_login;
 GRANT review074_enrollment_approver TO review074_approver_login;
 SQL
 V074_LAB_SOCKET="$lab/socket" /node --test /repo/v074-review/tests/v074-pg-passkey.test.js
+# Validate an authenticated encrypted archive of the FINAL revoked state.
+# The archive is fictional, in a disposable restrictive temp directory, and the key is ephemeral.
+pg_dump -h "$lab/socket" -U postgres -d postgres -Fc -f "$lab/recovery-plain.dump"
+/node /repo/v074-review/database/pg18-encrypted-restore.cjs "$lab"
+createdb -h "$lab/socket" -U postgres review074_revoked_restore
+pg_restore -h "$lab/socket" -U postgres -d review074_revoked_restore --exit-on-error "$lab/recovery-restore.dump"
+rm -f "$lab/recovery-restore.dump" "$lab/recovery-authenticated.bin"
+psql -X -qAt -v ON_ERROR_STOP=1 -h "$lab/socket" -U postgres -d review074_revoked_restore <<'SQL'
+DO $$ BEGIN
+ IF (SELECT count(*) FROM review074.principal WHERE NOT enabled)<>1 OR (SELECT count(*) FROM review074.contact_grant)<>2 OR EXISTS(SELECT FROM review074.credential) OR EXISTS(SELECT FROM review074.enrollment) OR EXISTS(SELECT FROM review074.session) OR EXISTS(SELECT FROM review074.challenge) OR EXISTS(SELECT FROM review074.proof) THEN RAISE EXCEPTION 'revoked state restore mismatch'; END IF;
+ IF NOT EXISTS(SELECT FROM public.tracker_release_gate WHERE id=1 AND NOT enabled AND NOT draining) THEN RAISE EXCEPTION 'restored gate mismatch'; END IF;
+ IF has_table_privilege('review074_auth_login','review074.enrollment','SELECT') OR has_table_privilege('review074_operator_login','review074.credential','SELECT') OR has_table_privilege('review074_gate_login','public.tracker_release_gate','UPDATE') OR has_function_privilege('review074_operator_login','review074.enrollment_review(bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE') OR has_function_privilege('review074_approver_login','review074.enrollment_activate(bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE') THEN RAISE EXCEPTION 'restored privileges drift'; END IF;
+ IF NOT has_function_privilege('review074_approver_login','review074.enrollment_review(bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE') OR NOT has_function_privilege('review074_operator_login','review074.enrollment_activate(bigint,bigint,bigint,bigint,bigint,text,text)','EXECUTE') THEN RAISE EXCEPTION 'restored approval roles missing'; END IF;
+END $$;
+SELECT 'V074_FICTIONAL_REVOKED_ENROLLMENT_RESTORE_PASS';
+SQL
