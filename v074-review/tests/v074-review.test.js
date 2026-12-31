@@ -289,3 +289,35 @@ test('failed assertion does not request or relay deal details and nested popup i
  const p=popupFixture({bad:true});a.equal(await p.api.run(),false);a.deepEqual(p.calls,['/logout','/passkey/start','/passkey/complete','/logout']);a.equal(p.messages.length,0);a.equal(p.closed,false);
  const f=popupFixture({framed:true});a.equal(f.api,null);a.equal(f.calls.length,0);
 });
+const {createWidgetPagesReview,pageMarkup,pageCsp,clientBundle}=require('../v074/widget-pages-review');
+function pageRequest(path,headers={}){
+ return new Request(reviewOrigin+path,{method:'GET',headers:{host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','sec-fetch-dest':'document',...headers}});
+}
+const embeddedPath='/embedded?'+new URLSearchParams(signedLaunch());
+test('held widget pages serve only signed reviewed iframe, exact popup and fixed bundle with strict security headers',async()=>{
+ const p=providerFixture(),v=createWidgetPagesReview({input:multiFixture,origin:reviewOrigin,frameOrigin:'https://fub.example',verifyContext:p.verifyContext,limit:async()=>true,clock:()=>3000});
+ const page=await v(pageRequest(embeddedPath,{'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}),'a'.repeat(64));
+ a.equal(page.status,200);a.equal(page.headers.get('cache-control'),'no-store');a.match(page.headers.get('content-security-policy'),/frame-ancestors https:\/\/fub\.example/);a.match(page.headers.get('content-security-policy'),/style-src 'sha256-/);a.ok(!page.headers.get('content-security-policy').includes('unsafe-inline'));
+ const html=await page.text();a.equal(html,pageMarkup('embedded'));a.ok(!html.includes(signedLaunch().context));a.ok(!html.includes(signedLaunch().signature));a.match(html,/src="\/widget\/client\.js"/);
+ const popup=await v(pageRequest('/widget/popup'),'a'.repeat(64));a.equal(popup.status,200);a.match(popup.headers.get('content-security-policy'),/frame-ancestors 'none'/);a.equal(await popup.text(),pageMarkup('popup'));
+ const script=await v(pageRequest('/widget/client.js',{'sec-fetch-dest':'script'}),'a'.repeat(64));a.equal(script.status,200);a.match(script.headers.get('content-type'),/application\/javascript/);a.equal(await script.text(),clientBundle());a.equal(p.calls.length,0);
+});
+test('held pages reject unsigned/sample/duplicate context, wrong destinations, range, query and arbitrary assets',async()=>{
+ const p=providerFixture(),v=createWidgetPagesReview({input:multiFixture,origin:reviewOrigin,frameOrigin:'https://fub.example',verifyContext:p.verifyContext,limit:async()=>true,clock:()=>3000});
+ const frame={'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'};
+ const sample='/embedded?'+new URLSearchParams(signedLaunch({...signed,example:true}));
+ for(const req of [pageRequest('/embedded',frame),pageRequest(embeddedPath+'&context=x',frame),pageRequest(sample,frame),pageRequest(embeddedPath),pageRequest('/widget/popup',frame),pageRequest('/widget/client.js'),pageRequest('/widget/client.js?x=1',{'sec-fetch-dest':'script'}),pageRequest('/widget/client.js',{'sec-fetch-dest':'script',range:'bytes=0-1'}),pageRequest('/widget/../v074/secret.js'),pageRequest('/widget/popup',{authorization:'Bearer fixture'})])a.equal((await v(req,'a'.repeat(64))).status,403);
+ a.equal(p.calls.length,0);
+ const limited=createWidgetPagesReview({input:multiFixture,origin:reviewOrigin,frameOrigin:'https://fub.example',verifyContext:p.verifyContext,limit:async()=>false,clock:()=>3000});a.equal((await limited(pageRequest(embeddedPath,frame),'a'.repeat(64))).status,429);
+});
+test('existing admission guard controls page visibility and does not permit an enrollment or arbitrary GET mount',async()=>{
+ const z=assertionFixture(),g=gateFixture(),v=guardedFixture(g),aDeps={service:z.config.service,revoke:z.config.revoke};
+ a.throws(()=>createGuardedWidgetReview({...v.config,pagesEnabled:true}));
+ a.equal((await v.dispatch(pageRequest(embeddedPath,{'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}))).status,403);
+ const open=createGuardedWidgetReview({...v.config,assertionDependencies:aDeps,pagesEnabled:true});
+ a.equal((await open(pageRequest(embeddedPath,{'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}))).status,200);
+ a.equal((await open(pageRequest('/widget/client.js',{'sec-fetch-dest':'script'}))).status,200);
+ a.equal((await open(pageRequest('/passkey/enroll/start'))).status,403);
+ const closed=gateFixture({enabled:false,draining:true}),held=guardedFixture(closed),run=createGuardedWidgetReview({...held.config,assertionDependencies:aDeps,pagesEnabled:true});
+ a.equal((await run(pageRequest(embeddedPath,{'sec-fetch-site':'cross-site','sec-fetch-dest':'iframe'}))).status,503);a.equal(held.provider.calls.length,0);a.equal(z.calls.length,0);
+});
