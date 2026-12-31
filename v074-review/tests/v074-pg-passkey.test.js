@@ -16,7 +16,7 @@ async function connect(user){
  a.equal(r.role,user);a.equal(r.listen,'');a.equal(r.local,true);a.ok(r.version>=180000&&r.version<190000);
  return c;
 }
-async function fixture(t){
+async function fixture(t,providerFactory){
  const admin=await connect('postgres');t.after(()=>admin.end());
  const clients=await Promise.all([connect('review074_auth_login'),connect('review074_auth_login'),connect('review074_runtime_login')]);t.after(()=>Promise.all(clients.map(c=>c.end())));
  const [auth1,auth2,runtime]=clients;
@@ -28,9 +28,10 @@ async function fixture(t){
  await admin.query('INSERT INTO review074.principal VALUES($1,$2,$3,$4,true)',[11,22,policy.digest,new Date(policy.expiresAt)]);
  for(const g of policy.grants)await admin.query('INSERT INTO review074.contact_grant VALUES($1,$2,$3,$4,$5,$6,true,false)',[11,22,g.personId,g.dealId,g.generation,policy.digest]);
  await admin.query('INSERT INTO review074.credential VALUES($1,$2,$3,$4,$5,$6,0,false)',[11,22,policy.digest,id,key,handle]);
+ const provider=providerFactory?.(input);
  const make=pool=>{
   const repo=createPgReviewRepository({pool,targetClass:'isolated-fictional-rehearsal'});
-  const authorization=createMultiContactReview({input,verifyContext:async x=>{const n=x.signature==='synthetic-signature'&&(x.context===one.context?33:x.context===two.context?34:null);return n?{context:'person',account:{id:11},user:{id:22},person:{id:n}}:null},lookupSession:repo.lookupSession,loadGrant:repo.loadGrant,readMembership:async c=>({accountId:c.accountId,userId:c.userId,personId:c.personId,relationshipDealIds:[c.dealId],complete:true})});
+  const authorization=createMultiContactReview({input,verifyContext:async x=>{const n=x.signature==='synthetic-signature'&&(x.context===one.context?33:x.context===two.context?34:null);return n?{context:'person',account:{id:11},user:{id:22},person:{id:n}}:null},lookupSession:repo.lookupSession,loadGrant:repo.loadGrant,readMembership:async c=>({accountId:c.accountId,userId:c.userId,personId:c.personId,relationshipDealIds:[c.dealId],complete:true}),...provider});
   return {repo,authorization,svc:createAssertionReview({origin,authorization,repo,lib})};
  };
  const f=make(auth1),other=make(auth2);
@@ -39,7 +40,7 @@ async function fixture(t){
   const sig=sign('sha256',Buffer.concat([data,sha(client)]),privateKey);if(corrupt)sig[sig.length-1]^=1;
   return {type:'public-key',id,rawId:id,response:{clientDataJSON:b64(client),authenticatorData:b64(data),signature:b64(sig),userHandle:handle}};
  }
- return {admin,auth1,runtime,f,other,response};
+ return {admin,auth1,runtime,f,other,response,input,provider};
 }
 test('actual PostgreSQL repository and pinned WebAuthn issue distinct contact-bound sessions, store hashed tokens and reject raw role access',async t=>{
  const z=await fixture(t),{svc,authorization}=z.f;
@@ -112,4 +113,59 @@ test('signed passkey session reads the exact existing RLS-protected 64-field tra
  a.equal((await call(endpoint,q,two)).status,200);
  a.equal((await z.admin.query('SELECT count(*)::int AS n FROM public.transaction_audit')).rows[0].n,0);
  a.deepEqual((await z.admin.query('SELECT revision::int AS revision FROM public.transaction_records ORDER BY deal_id')).rows,[{revision:0},{revision:0}]);
+});
+const {createProviderReview}=require('../v074/provider-review');
+const {createGuardedWidgetReview}=require('../v074/guarded-widget-review');
+const {distributed}=require('../../v045/repository');
+const {createHmac}=require('node:crypto');
+test('held guarded widget uses real two-party release gate, distributed limiter, signed FUB verifier and restricted storage in isolated PostgreSQL',async t=>{
+ const secret='fictional-provider-fixture',ctx={context:'person',account:{id:11},user:{id:22},person:{id:33}};
+ const context=Buffer.from(JSON.stringify(ctx)).toString('base64url'),launch={context,signature:createHmac('sha256',secret).update(context).digest('hex')};
+ let providerCalls=0;
+ const z=await fixture(t,input=>createProviderReview({input,key:'fake-key',system:'fake-system',systemKey:'fake-system-key',secret,send:async(url,opts)=>{
+  providerCalls++;const u=new URL(url);a.equal(u.origin,'https://api.followupboss.com');a.equal(opts.method,'GET');a.equal(opts.redirect,'error');
+  if(u.pathname==='/v1/identity')return Response.json({account:{id:11},user:{id:22}});
+  if(u.pathname==='/v1/people/33')return Response.json({id:33});
+  a.equal(u.pathname,'/v1/deals');a.equal(u.searchParams.get('personId'),'33');
+  return Response.json({_metadata:{collection:'deals',offset:0,total:1,next:null,nextLink:null},deals:[{id:44,status:'Active'}]});
+ }}));
+ const {authorization,svc}=z.f;
+ await z.admin.query('TRUNCATE public.transaction_audit,public.transaction_access,public.transaction_records,public.tracker_rate_windows');
+ const source={readyForReview:true,readyForImport:false,issues:[],records:[{dealId:44,personId:33,values:records[0].values}]};
+ const plan=reviewStorage({source,fields,valid,accountId:11,userId:22,existingRecords:[],existingAccess:[],targetClass:'isolated-fictional-rehearsal'});
+ const r=plan.records[0],g=plan.access[0];
+ await z.admin.query('INSERT INTO public.transaction_records(account_id,deal_id,revision,field_values) VALUES($1,$2,$3,$4)',[r.account_id,r.deal_id,r.revision,JSON.stringify(r.field_values)]);
+ await z.admin.query('INSERT INTO public.transaction_access(account_id,deal_id,user_id,person_id,can_edit) VALUES($1,$2,$3,$4,$5)',[g.account_id,g.deal_id,g.user_id,g.person_id,g.can_edit]);
+ const makePool=user=>new Pool({host:socket,user,database:'postgres',max:2,connectionTimeoutMillis:5000,query_timeout:10000});
+ const runtime=makePool('review074_runtime_login'),gate=makePool('review074_gate_login');t.after(()=>Promise.all([runtime.end(),gate.end()]));
+ const [operator,approver,blocker]=await Promise.all([connect('review074_operator_login'),connect('review074_approver_login'),connect('postgres')]);t.after(()=>Promise.all([operator.end(),approver.end(),blocker.end()]));
+ const readGate=async()=> (await gate.query('SELECT enabled,draining FROM tracker_release_gate WHERE id=1')).rows[0];
+ a.deepEqual(await readGate(),{enabled:false,draining:true});await a.rejects(()=>gate.query('UPDATE tracker_release_gate SET enabled=true WHERE id=1'),e=>e.code==='42501');
+ const loader=createRecordLoader({pool:runtime,authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,targetClass:'isolated-fictional-rehearsal'});
+ const rate=distributed(z.auth1),fixedBucket=Date.now(),rateKey=Buffer.alloc(32,17);
+ const run=createGuardedWidgetReview({input:z.input,origin,frameOrigin:'https://fub.example',rateKey,pool:gate,endpointDependencies:{authenticate:authorization.authenticate,permittedDeals:authorization.permittedDeals,verifyContext:z.provider.verifyContext,...loader,project:createProjector({timeZone:'America/Los_Angeles'}),limit:(k,max)=>rate.limit(k,fixedBucket,max),readSession:req=>readCookie(req,SESSION)}});
+ const call=token=>run(new Request(origin+'/widget/summary',{method:'POST',headers:{origin,host:'fixture.example','x-forwarded-host':'fixture.example','x-forwarded-proto':'https','x-vercel-forwarded-for':'192.0.2.1','sec-fetch-site':'same-origin','content-type':'application/json','x-tracker-request':'1',cookie:SESSION+'='+token},body:JSON.stringify(launch)}));
+ // Direct issuance only in the synthetic lab; the held guarded widget cannot enroll.
+ const x=await svc.begin(launch),s=await svc.complete(x.binding,launch,z.response(x.options)),before=providerCalls;
+ a.equal((await call(s)).status,503);a.equal(providerCalls,before);
+ a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,0);
+ // Use the existing two-party procedure; no owner override or gate update.
+ const generation=(await z.admin.query('SELECT generation FROM tracker_release_gate')).rows[0].generation;
+ a.equal((await operator.query('SELECT tracker_finish_drain($1) AS ok',[generation])).rows[0].ok,true);
+ const ticket='fictional-reviewed-ticket';await a.rejects(()=>operator.query('SELECT tracker_approve_release($1)',[ticket]));
+ await approver.query('SELECT tracker_approve_release($1)',[ticket]);await operator.query('SELECT tracker_enable_release($1)',[ticket]);a.deepEqual(await readGate(),{enabled:true,draining:false});
+ const out=await call(s);a.equal(out.status,200);a.deepEqual((await out.json()).records.map(x=>x.id),[44]);a.equal((await z.admin.query('SELECT count(*)::int AS n FROM tracker_rate_windows')).rows[0].n,2);
+ // Both global slots held by a separate backend: fail before provider access.
+ await blocker.query('SELECT pg_advisory_lock(490072,1),pg_advisory_lock(490072,2)');
+ const after=providerCalls;try{a.equal((await call(s)).status,503);a.equal(providerCalls,after)}finally{await blocker.query('SELECT pg_advisory_unlock_all()')}
+ // Hit the actual per-IP bucket boundary without changing business records.
+ const ipKey=createHmac('sha256',rateKey).update('192.0.2.1').digest('hex');
+ for(let i=0;i<29;i++)a.equal(await rate.limit('widget:'+ipKey,fixedBucket,30),true);
+ a.equal((await call(s)).status,429);a.equal(providerCalls,after);
+ const drain=(await operator.query('SELECT tracker_begin_drain() AS g')).rows[0].g;
+ a.deepEqual(await readGate(),{enabled:false,draining:true});a.equal((await call(s)).status,503);
+ a.equal((await operator.query('SELECT tracker_finish_drain($1) AS ok',[drain])).rows[0].ok,true);
+ a.deepEqual(await readGate(),{enabled:false,draining:false});
+ a.equal((await z.admin.query('SELECT count(*)::int AS n FROM public.transaction_audit')).rows[0].n,0);
+ a.equal((await z.admin.query('SELECT revision::int AS n FROM public.transaction_records')).rows[0].n,0);
 });
