@@ -20,7 +20,8 @@ async function fixture(t,providerFactory){
  const admin=await connect('postgres');t.after(()=>admin.end());
  const clients=await Promise.all([connect('review074_auth_login'),connect('review074_auth_login'),connect('review074_runtime_login')]);t.after(()=>Promise.all(clients.map(c=>c.end())));
  const [auth1,auth2,runtime]=clients;
- await admin.query('TRUNCATE review074.challenge,review074.proof,review074.session,review074.credential,review074.contact_grant,review074.principal');
+ const extra=(await admin.query("SELECT to_regclass('review074.enrollment') IS NOT NULL AS ok")).rows[0].ok?',review074.enrollment':'';
+ await admin.query('TRUNCATE review074.challenge,review074.proof,review074.session,review074.credential,review074.contact_grant,review074.principal'+extra);
  const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'}),jwk=publicKey.export({format:'jwk'});
  const key=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y,'base64url')]);
  const id=b64(randomBytes(32)),handle=b64(randomBytes(32)),issuedAt=Date.now()-1000;
@@ -40,7 +41,15 @@ async function fixture(t,providerFactory){
   const sig=sign('sha256',Buffer.concat([data,sha(client)]),privateKey);if(corrupt)sig[sig.length-1]^=1;
   return {type:'public-key',id,rawId:id,response:{clientDataJSON:b64(client),authenticatorData:b64(data),signature:b64(sig),userHandle:handle}};
  }
- return {admin,auth1,runtime,f,other,response,input,provider};
+ function registration(options){
+  const client=Buffer.from(JSON.stringify({type:'webauthn.create',challenge:options.challenge,origin,crossOrigin:false}));
+  const hdr=Buffer.alloc(55);sha(rpID).copy(hdr);hdr[32]=0x45;hdr.writeUInt16BE(Buffer.from(id,'base64url').length,53);
+  const data=Buffer.concat([hdr,Buffer.from(id,'base64url'),key]);
+  // CBOR attestation object: fmt=none, empty attStmt, authData bytes.
+  const att=Buffer.concat([Buffer.from('a363666d74646e6f6e656761747453746d74a068617574684461746158','hex'),Buffer.from([data.length]),data]);
+  return {id,rawId:id,type:'public-key',response:{clientDataJSON:b64(client),attestationObject:b64(att),transports:['internal']},clientExtensionResults:{},authenticatorAttachment:'platform'};
+ }
+ return {admin,auth1,runtime,f,other,response,registration,handle,input,provider};
 }
 test('actual PostgreSQL repository and pinned WebAuthn issue distinct contact-bound sessions, store hashed tokens and reject raw role access',async t=>{
  const z=await fixture(t),{svc,authorization}=z.f;
